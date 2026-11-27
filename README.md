@@ -1,0 +1,441 @@
+<h1 align="center">sonik</h1>
+
+<p align="center">
+  <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.23+-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go 1.23+" /></a>
+  <a href="https://ffmpeg.org/"><img src="https://img.shields.io/badge/FFmpeg-PCM_16kHz-007808?style=for-the-badge&logo=ffmpeg&logoColor=white" alt="FFmpeg" /></a>
+  <a href="https://acoustid.org/chromaprint"><img src="https://img.shields.io/badge/Chromaprint-fpcalc-4a90e2?style=for-the-badge&logo=musicbrainz&logoColor=white" alt="Chromaprint fpcalc" /></a>
+  <a href="#usage"><img src="https://img.shields.io/badge/Interface-CLI_%7C_Worker_JSON-a6e3a1?style=for-the-badge&logo=json&logoColor=181825" alt="CLI and JSON Worker" /></a>
+  <a href="#license"><img src="https://img.shields.io/badge/License-MIT-cba6f7?style=for-the-badge" alt="MIT License" /></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-1e1e2e?style=flat-square&logo=linux&logoColor=FCC624" alt="Linux" />
+  <img src="https://img.shields.io/badge/macOS-arm64%20%7C%20amd64-1e1e2e?style=flat-square&logo=apple&logoColor=white" alt="macOS" />
+  <img src="https://img.shields.io/badge/Windows-amd64-1e1e2e?style=flat-square&logo=dotnet&logoColor=0078D6" alt="Windows" />
+  <img src="https://img.shields.io/badge/Android-Termux_arm64-1e1e2e?style=flat-square&logo=android&logoColor=3DDC84" alt="Android Termux" />
+  <img src="https://img.shields.io/badge/Containers-No_sudo_%7C_Zero_Ports-1e1e2e?style=flat-square&logo=docker&logoColor=2496ED" alt="No sudo containers" />
+</p>
+
+<p align="center">
+  <b>Chromaprint acoustic fingerprinting and PCM signal extraction CLI and stdio worker.</b>
+</p>
+
+`sonik` compares incoming audio against user-registered references and returns ranked similarity scores and raw acoustic metrics in JSON.
+
+---
+
+## Table of Contents
+
+<div align="center">
+
+[![Overview](https://img.shields.io/badge/Overview-1e1e2e?style=for-the-badge&labelColor=89b4fa&color=181825)](#overview)
+[![Concepts](https://img.shields.io/badge/Concepts-1e1e2e?style=for-the-badge&labelColor=b4befe&color=181825)](#concepts)
+[![Quick Start](https://img.shields.io/badge/Quick_Start-1e1e2e?style=for-the-badge&labelColor=cba6f7&color=181825)](#quick-start)
+[![Install](https://img.shields.io/badge/Install-1e1e2e?style=for-the-badge&labelColor=a6e3a1&color=181825)](#install)
+[![Usage](https://img.shields.io/badge/Usage-1e1e2e?style=for-the-badge&labelColor=f9e2af&color=181825)](#usage)
+[![Reading the Results](https://img.shields.io/badge/Reading_the_Results-1e1e2e?style=for-the-badge&labelColor=fab387&color=181825)](#reading-the-results)
+[![Output Reference](https://img.shields.io/badge/Output_Reference-1e1e2e?style=for-the-badge&labelColor=f38ba8&color=181825)](#output-reference)
+[![Documentation](https://img.shields.io/badge/Documentation-1e1e2e?style=for-the-badge&labelColor=74c7ec&color=181825)](#documentation)
+[![Contributing](https://img.shields.io/badge/Contributing-1e1e2e?style=for-the-badge&labelColor=94e2d5&color=181825)](#contributing)
+[![License](https://img.shields.io/badge/License-1e1e2e?style=for-the-badge&labelColor=cdd6f4&color=181825)](#license)
+
+</div>
+
+---
+
+## Overview
+
+`sonik` decodes an audio file once, extracts Chromaprint sub-fingerprints and raw acoustic measurements, and compares the fingerprints against signatures you registered beforehand. Every command prints JSON, so it can be called from scripts or kept running as a stdio worker.
+
+Typical uses:
+
+- Detecting a known sound (for example an alert tone or a jingle) inside incoming audio files, including pitch-shifted copies.
+- Measuring loudness, clipping, and sudden volume jumps of an audio file without a separate tool.
+- Screening uploaded audio before it reaches a person or a downstream service.
+
+## Concepts
+
+| Term | Meaning |
+| :--- | :--- |
+| Reference | The audio file you register with `sonik register`. |
+| Signature | One stored entry: the fingerprint of one variant of one reference. Each signature has its own `id`. |
+| Label | The name given with `--label`. All signatures created from one reference share the same label. |
+| Variant | `original`, or `pitch:<semitones>` for a pitch-shifted copy generated at registration time. |
+| Frame | One 32-bit Chromaprint sub-fingerprint. Roughly 1 frame per 0.12 s of audio after a warm-up at the start. |
+| Query | The audio file passed to `sonik analyze`. |
+
+## Quick Start
+
+Requires Go, `ffmpeg`, and `fpcalc` (see [Install](#install)).
+
+```bash
+go build -o bin/sonik ./cmd/sonik
+./bin/sonik register --label alert-sample ./reference.ogg
+./bin/sonik analyze ./input.ogg
+```
+
+The second command stores the reference in `sonik-signatures.json` in the current directory (the default `--store`). The third command prints JSON; read `data.top_match.similarity` and see [Reading the Results](#reading-the-results) to interpret it.
+
+---
+
+## Install
+
+### Prerequisites
+
+- Go `1.23+`
+- `ffmpeg` in `PATH` or configured via `--ffmpeg` / `SONIK_FFMPEG_PATH`
+- `fpcalc` in `PATH` or configured via `--fpcalc` / `SONIK_FPCALC_PATH`
+
+Install `ffmpeg` and `fpcalc` for your platform:
+
+| Platform | Package Manager / Source | Command |
+| :--- | :--- | :--- |
+| ![Debian](https://img.shields.io/badge/Debian%20%2F%20Ubuntu-A81D33?style=flat-square&logo=debian&logoColor=white) | `apt` | `sudo apt install ffmpeg libchromaprint-tools` |
+| ![Arch](https://img.shields.io/badge/Arch_Linux-1793D1?style=flat-square&logo=archlinux&logoColor=white) | `pacman` | `sudo pacman -S ffmpeg chromaprint` |
+| ![Fedora](https://img.shields.io/badge/Fedora%20%2F%20RHEL-51A2DA?style=flat-square&logo=fedora&logoColor=white) | `dnf` | `sudo dnf install ffmpeg chromaprint-tools` |
+| ![Alpine](https://img.shields.io/badge/Alpine_Linux-0D597F?style=flat-square&logo=alpinelinux&logoColor=white) | `apk` | `apk add --no-cache ffmpeg chromaprint` |
+| ![macOS](https://img.shields.io/badge/macOS-000000?style=flat-square&logo=apple&logoColor=white) | `brew` | `brew install ffmpeg chromaprint` |
+| ![Android Termux](https://img.shields.io/badge/Android_Termux-3DDC84?style=flat-square&logo=android&logoColor=181825) | `pkg` | `pkg install ffmpeg chromaprint`  |
+| ![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=dotnet&logoColor=white) | `scoop` / `winget` | `scoop install ffmpeg chromaprint` or `winget install Gyan.FFmpeg` + `fpcalc` from https://acoustid.org/chromaprint |
+| ![Container](https://img.shields.io/badge/No_sudo_Container-2496ED?style=flat-square&logo=docker&logoColor=white) | Static binaries | Place static `ffmpeg` and `fpcalc` in `./bin/` and pass `--ffmpeg ./bin/ffmpeg --fpcalc ./bin/fpcalc` |
+
+Verify both are reachable:
+
+```bash
+ffmpeg -version
+fpcalc -version
+```
+
+### Build
+
+Native build:
+
+```bash
+go build -o bin/sonik ./cmd/sonik
+```
+
+Android / Termux on-device build:
+
+```bash
+pkg install golang ffmpeg chromaprint
+go build -o bin/sonik ./cmd/sonik
+```
+
+Static cross-compilation targets (including Android / Termux ARM64 via `linux/arm64` without NDK):
+
+```bash
+CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o bin/sonik-linux-amd64 ./cmd/sonik
+CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -o bin/sonik-linux-arm64 ./cmd/sonik
+CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o bin/sonik-darwin-arm64 ./cmd/sonik
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o bin/sonik-windows-amd64.exe ./cmd/sonik
+```
+
+---
+
+## Usage
+
+### Synopsis
+
+```text
+sonik register [flags] --label <name> [--pitch-shifts -2,0,2] <file>
+sonik analyze  [flags] <file | ->
+sonik list     [flags]
+sonik remove   [flags] --id <id>
+sonik worker   [flags]
+```
+
+### Configuration
+
+Setting `--max-seconds`, `--max-bytes`, or `--timeout-ms` to 0 disables the corresponding limit.
+
+| Flag | Environment Variable | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--store` | `SONIK_STORE_PATH` | `sonik-signatures.json` | Path to the JSON file storing registered signatures |
+| `--ffmpeg` | `SONIK_FFMPEG_PATH` | `ffmpeg` | Path to the `ffmpeg` binary used to decode audio into 16 kHz mono PCM |
+| `--fpcalc` | `SONIK_FPCALC_PATH` | `fpcalc` | Path to the `fpcalc` binary used to generate Chromaprint sub-fingerprints |
+| `--concurrency` | `SONIK_MAX_CONCURRENCY` | CPU count | Max simultaneous `ffmpeg`/`fpcalc` subprocesses; limits CPU and RAM under burst traffic See [Benchmarks](docs/BENCHMARKS.md) for sizing. |
+| `--max-seconds` | `SONIK_MAX_ANALYZE_SECONDS` | 60 | Max seconds decoded from the start of each input to bound processing time on long files |
+| `--max-bytes` | `SONIK_MAX_INPUT_BYTES` | 26214400 | Max accepted input size in bytes to reject oversized payloads before decoding |
+| `--timeout-ms` | `SONIK_PROCESS_TIMEOUT_MS` | 15000 | Max runtime per media subprocess before cancellation |
+| `--min-overlap` | `SONIK_MIN_OVERLAP_FRAMES` | 8 | Minimum aligned Chromaprint frames required to score a pair; higher values reduce accidental matches on short clips |
+| `--silence-floor` | `SONIK_SILENCE_FLOOR_DB` | -50 | RMS threshold in dB below which 250 ms windows are ignored when computing `audible_max_jump_db` and `clipped_ratio` |
+| `--top-k` | `SONIK_TOP_K` | 5 | Number of highest-scoring candidates returned in `matches`; useful for inspecting runner-ups, alternative variants, or ambiguous ties |
+| `--pitch-shifts` | — | 0 | Comma-separated semitone offsets generated during `register` so pitch-altered copies match without runtime transposition |
+
+### Register a Reference
+
+```bash
+./bin/sonik register --store ./signatures.json --label alert-sample --pitch-shifts -2,0,2 ./reference.ogg
+```
+
+```json
+{
+  "ok": true,
+  "data": [
+    {
+      "id": "c1e9beac9ec5d6d83761413c94791bc5",
+      "label": "alert-sample",
+      "variant": "pitch:-2",
+      "created_at": "2026-11-27T18:36:04Z",
+      "duration_seconds": 5.07,
+      "fingerprint": [2214379038, 3158442251]
+    },
+    {
+      "id": "a0d299d50598a3e4cbbd92d02c769631",
+      "label": "alert-sample",
+      "variant": "original",
+      "created_at": "2026-11-27T18:36:04Z",
+      "duration_seconds": 5.07,
+      "fingerprint": [3548943856, 4087068657]
+    },
+    {
+      "id": "7f3b1e0c5a9d4e268b2c0d91e4f5a6b7",
+      "label": "alert-sample",
+      "variant": "pitch:2",
+      "created_at": "2026-11-27T18:36:04Z",
+      "duration_seconds": 5.07,
+      "fingerprint": [1962738411, 2870641305]
+    }
+  ]
+}
+```
+
+`register` creates one signature per value in `--pitch-shifts`; the value `0` produces the `original` variant. The example above therefore returns three signatures that share one label. Fingerprint arrays are shortened to two values for readability.
+
+`register` fails with `ERR_FINGERPRINT_TOO_SHORT` when the reference yields fewer frames than `--min-overlap`. See [Error Codes](docs/ERROR_CODES.md).
+
+### Analyze Audio
+
+```bash
+./bin/sonik analyze --store ./signatures.json ./input.ogg
+cat ./input.ogg | ./bin/sonik analyze --store ./signatures.json -
+```
+
+```json
+{
+  "ok": true,
+  "data": {
+    "fingerprint_frames": 29,
+    "has_sufficient_fingerprint": true,
+    "top_match": {
+      "signature_id": "a0d299d50598a3e4cbbd92d02c769631",
+      "label": "alert-sample",
+      "variant": "original",
+      "similarity": 0.9457,
+      "offset_frames": 3,
+      "overlap_frames": 19
+    },
+    "matches": [
+      {
+        "signature_id": "a0d299d50598a3e4cbbd92d02c769631",
+        "label": "alert-sample",
+        "variant": "original",
+        "similarity": 0.9457,
+        "offset_frames": 3,
+        "overlap_frames": 19
+      },
+      {
+        "signature_id": "5d8e0b7a3c1f49a2b6e4d0c8a7f12345",
+        "label": "door-knock",
+        "variant": "original",
+        "similarity": 0.6506,
+        "offset_frames": -2,
+        "overlap_frames": 21
+      },
+      {
+        "signature_id": "7f3b1e0c5a9d4e268b2c0d91e4f5a6b7",
+        "label": "alert-sample",
+        "variant": "pitch:2",
+        "similarity": 0.6102,
+        "offset_frames": 5,
+        "overlap_frames": 17
+      },
+      {
+        "signature_id": "c1e9beac9ec5d6d83761413c94791bc5",
+        "label": "alert-sample",
+        "variant": "pitch:-2",
+        "similarity": 0.5938,
+        "offset_frames": -4,
+        "overlap_frames": 18
+      }
+    ],
+    "signals": {
+      "overall_peak_db": 0,
+      "overall_rms_db": -4.86,
+      "crest_factor": 1.75,
+      "audible_max_jump_db": 13.36,
+      "audible_windows": 20,
+      "total_windows": 25,
+      "clipped_ratio": 0.35,
+      "zero_crossing_rate": 0.1523,
+      "max_similarity": 0.9457,
+      "distinct_label_margin": 0.2951
+    },
+    "metadata": {
+      "analyzed_duration_seconds": 6.22,
+      "size_bytes": 38193,
+      "sample_rate": 16000,
+      "channels": 1,
+      "truncated": false
+    },
+    "timings_ms": {
+      "decode_and_acoustics": 93.78,
+      "fingerprint": 35.51,
+      "match": 0.02,
+      "total": 129.34
+    }
+  }
+}
+```
+
+In this example `distinct_label_margin` is 0.2951 because the best signature of a different label (`door-knock`, 0.6506) scores 0.2951 below the top match (0.9457). Other variants of `alert-sample` do not reduce the margin.
+
+### List and Remove Signatures
+
+```bash
+./bin/sonik list --store ./signatures.json
+./bin/sonik remove --store ./signatures.json --id c1e9beac9ec5d6d83761413c94791bc5
+```
+
+`list` prints every registered signature. `remove --id` takes a signature `id` (from `register` or `list`), not a label, and deletes one signature. To delete a reference that was registered with several pitch shifts, call `remove` once per signature `id`.
+
+### Persistent Worker Mode
+
+```bash
+./bin/sonik worker --store ./signatures.json --concurrency 4
+```
+
+```json
+{"id":"req-1","op":"analyze","file_path":"./input.ogg","top_k":5}
+```
+
+The worker reads one JSON request per line from `stdin` and writes one JSON response per line to `stdout`. Supported operations are `analyze`, `register`, `list`, and `remove`. Requests run concurrently, so responses can arrive in a different order than the requests; send a unique `id` with every request and match responses by `id`.
+
+See [Architecture and Protocol](docs/ARCHITECTURE.md#worker-protocol-sonik-worker) for every operation, its fields, and more examples.
+
+### Error Output
+
+```json
+{
+  "ok": false,
+  "error": {
+    "code": "ERR_INVALID_INPUT",
+    "message": "ERR_INVALID_INPUT: input audio file is empty"
+  }
+}
+```
+
+The `message` always starts with the error code. In CLI mode an error makes the process exit with a non-zero status. In worker mode the failing request receives a response with `ok: false` and the same `error` object, together with its `id`. See [Error Codes](docs/ERROR_CODES.md) for every code and what to check.
+
+---
+
+## Reading the Results
+
+Check the fields of an `analyze` response in this order:
+
+1. `has_sufficient_fingerprint`: if `false`, the audio was too short to compare. Treat the result as inconclusive.
+2. `top_match`: if `null` while `has_sufficient_fingerprint` is `true`, the store has no signatures to compare against.
+3. `top_match.similarity`:
+
+| Similarity | Interpretation |
+| :--- | :--- |
+| Below 0.68 | Noise floor. Treat as no match. |
+| 0.68 – 0.85 | Weak or ambiguous. The thresholds in this document do not classify this range; inspect `matches` and `overlap_frames` before deciding. |
+| 0.85 or higher | Strong match. |
+
+4. `signals.distinct_label_margin`: 0.15 or higher means the top label is clearly separated from every other label. Below 0.15 means a different label scored close to the top match; inspect `matches`.
+5. `top_match.overlap_frames`: more overlapping frames give a more reliable score. A value close to `--min-overlap` is less reliable.
+
+Example: the `analyze` response above has `has_sufficient_fingerprint: true`, similarity 0.9457, and `distinct_label_margin` 0.2951, which is a strong and unambiguous match for `alert-sample`.
+
+---
+
+## Output Reference
+
+### Top-Level `analyze` Fields
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `fingerprint_frames` | `int` | Number of 32-bit Chromaprint sub-fingerprints extracted from the input (~1 frame per 0.12 s after ~2 s warm-up) |
+| `has_sufficient_fingerprint` | `bool` | `true` when `fingerprint_frames` >= `--min-overlap`; `false` on short audio where fingerprint matching is skipped |
+| `top_match` | `object \| null` | Highest-scoring entry from `matches`, or `null` when `has_sufficient_fingerprint` is `false` or the store is empty |
+| `matches` | `array` | Up to `top_k` registered signatures sorted by descending `similarity` |
+| `signals` | `object` | Acoustic measurements combined with top similarity indicators |
+| `metadata` | `object` | Decoded stream properties and truncation status |
+| `timings_ms` | `object` | Per-stage execution durations in milliseconds |
+
+### Match Entry (`top_match` and `matches[]`)
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `signature_id` | `string` | Unique identifier of the matched signature in the store |
+| `label` | `string` | User-assigned label provided during `register` |
+| `variant` | `string` | Registered variant identifier: `original` or `pitch:<semitones>` |
+| `similarity` | `float` | Bit-level Hamming similarity in [0.0, 1.0]; 0.55 – 0.68 is noise floor, >= 0.85 is a strong match |
+| `offset_frames` | `int` | Frame shift that produced the best alignment; positive means the query has leading audio before the matched segment, negative means the query starts after the reference start Example: 3 means the query has about 3 frames (about 0.36 s) of audio before the part that matches the start of the reference. |
+| `overlap_frames` | `int` | Number of aligned frames compared at `offset_frames` |
+
+### `signals` Fields
+
+| Field | Typical Range | Description |
+| :--- | :--- | :--- |
+| `overall_peak_db` | -90 to 0 dB | Maximum sample amplitude in dBFS across the decoded PCM stream; `null` on empty PCM |
+| `overall_rms_db` | -25 to -10 dB (normal); >= -6 dB (loud) | Global root-mean-square loudness in dBFS; higher values indicate loud or heavily compressed audio |
+| `crest_factor` | 1.3 – 3.5 (heavily limited or clipped); >= 4.0 (natural dynamics) | Peak-to-RMS amplitude ratio; low values indicate heavy limiting or clipping, higher values indicate natural dynamics |
+| `audible_max_jump_db` | 0 to 40+ dB | Largest positive RMS jump between consecutive 250 ms windows above `--silence-floor` |
+| `audible_windows` | `int` | Count of 250 ms windows with RMS >= `--silence-floor` |
+| `total_windows` | `int` | Total 250 ms windows in the decoded PCM stream |
+| `clipped_ratio` | 0.00 – 1.00 | Fraction of `audible_windows` with RMS >= -3 dBFS |
+| `zero_crossing_rate` | 0.00 – 1.00 | Rate of waveform sign changes per sample; low on bass/tonal sounds, high on sibilance, screams, or white noise |
+| `max_similarity` | 0.00 – 1.00 | `top_match.similarity`, or 0 when no match was evaluated |
+| `distinct_label_margin` | 0.00 – 1.00 | Difference between `top_match.similarity` and the best score from a different `label`; >= 0.15 indicates unambiguous separation |
+
+### `metadata` Fields
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `analyzed_duration_seconds` | `float` | Duration in seconds of the PCM buffer actually decoded and analyzed |
+| `size_bytes` | `int` | Input file or buffer size in bytes |
+| `sample_rate` | `int` | Normalized decode sample rate in Hz (16000) |
+| `channels` | `int` | Normalized channel count (1) |
+| `truncated` | `bool` | `true` when input duration exceeded `--max-seconds` and decoding was capped |
+
+### `timings_ms` Fields
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `decode_and_acoustics` | `float` | Time spent running `ffmpeg` PCM decode and acoustic signal computation |
+| `fingerprint` | `float` | Time spent running `fpcalc` over the PCM buffer |
+| `match` | `float` | Time spent scoring and ranking `matches` against the in-memory store |
+| `total` | `float` | Total wall-clock time for the request, including semaphore wait time under `--concurrency` |
+
+### `register` Entry Fields
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `id` | `string` | Generated hex identifier used by `remove` |
+| `label` | `string` | Label assigned via `--label` |
+| `variant` | `string` | `original` or `pitch:<semitones>` |
+| `created_at` | `string` | UTC RFC 3339 registration timestamp |
+| `duration_seconds` | `float` | Analyzed duration of the reference audio |
+| `fingerprint` | `uint32[]` | Stored Chromaprint sub-fingerprints |
+
+---
+
+## Documentation
+
+| Document | Scope |
+| :--- | :--- |
+| [![Architecture and Protocol](https://img.shields.io/badge/Architecture_and_Protocol-1e1e2e?style=flat-square&logo=readthedocs&logoColor=89b4fa)](docs/ARCHITECTURE.md) | Package layout, processing pipeline, algorithm details, worker protocol |
+| [![Error Codes](https://img.shields.io/badge/Error_Codes-1e1e2e?style=flat-square&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9IiNmMzhiYTgiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJNMjIgMTdhMiAyIDAgMCAxLTIgMkg2LjgyOGEyIDIgMCAwIDAtMS40MTQuNTg2bC0yLjIwMiAyLjIwMkEuNzEuNzEgMCAwIDEgMiAyMS4yODZWNWEyIDIgMCAwIDEgMi0yaDE2YTIgMiAwIDAgMSAyIDJ6Ii8+PHBhdGggZD0iTTEyIDE1aC4wMSIvPjxwYXRoIGQ9Ik0xMiA3djQiLz48L3N2Zz4=)](docs/ERROR_CODES.md) | Every error code, its cause, and what to check |
+| [![Benchmarks](https://img.shields.io/badge/Benchmarks-1e1e2e?style=flat-square&logo=speedtest&logoColor=a6e3a1)](docs/BENCHMARKS.md) | Throughput, latency, and memory measurements |
+
+## Contributing
+
+1. Run `gofmt -w .` and `go vet ./...`.
+2. Verify race-free execution with `go test -race ./...`.
+3. Open an issue or pull request describing the change and test coverage.
+
+## License
+
+MIT

@@ -1,0 +1,115 @@
+<h1 align="center">Benchmarks</h1>
+
+<p align="center">
+  <a href="../README.md"><img src="https://img.shields.io/badge/README-1e1e2e?style=flat-square&logo=github&logoColor=cdd6f4" alt="README" /></a>
+  <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/Architecture-1e1e2e?style=flat-square&logo=readthedocs&logoColor=89b4fa" alt="Architecture" /></a>
+ <a href="ERROR_CODES.md"><img src="https://img.shields.io/badge/Error_Codes-1e1e2e?style=flat-square&logo=data:image/svg%2bxml;base64,
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9IiNmMzhiYTgiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJNMjIgMTdhMiAyIDAgMCAxLTIgMkg2LjgyOGEyIDIgMCAwIDAtMS40MTQuNTg2bC0yLjIwMiAyLjIwMkEuNzEuNzEgMCAwIDEgMiAyMS4yODZWNWEyIDIgMCAwIDEgMi0yaDE2YTIgMiAwIDAgMSAyIDJ6Ii8+PHBhdGggZD0iTTEyIDE1aC4wMSIvPjxwYXRoIGQ9Ik0xMiA3djQiLz48L3N2Zz4=" alt="Error Codes" /></a>  <a href="BENCHMARKS.md"><img src="https://img.shields.io/badge/Benchmarks-a6e3a1?style=flat-square&logo=speedtest&logoColor=181825" alt="Benchmarks" /></a>
+</p>
+
+---
+
+## Table of Contents
+
+<div align="center">
+
+[![Summary](https://img.shields.io/badge/Summary-1e1e2e?style=for-the-badge&labelColor=89b4fa&color=181825)](#summary)
+[![Methodology](https://img.shields.io/badge/Methodology-1e1e2e?style=for-the-badge&labelColor=b4befe&color=181825)](#methodology-and-environment)
+[![Corpus Profile](https://img.shields.io/badge/Corpus_Profile-1e1e2e?style=for-the-badge&labelColor=cba6f7&color=181825)](#test-corpus-profile)
+[![Registration](https://img.shields.io/badge/Registration-1e1e2e?style=for-the-badge&labelColor=a6e3a1&color=181825)](#registration-and-store-benchmarks-50-files-of-40-kb-or-more---concurrency-4)
+[![Full Corpus](https://img.shields.io/badge/Full_Corpus-1e1e2e?style=for-the-badge&labelColor=f9e2af&color=181825)](#full-corpus-analysis-benchmarks-2464-files-per-profile)
+[![Limitations](https://img.shields.io/badge/Limitations-1e1e2e?style=for-the-badge&labelColor=fab387&color=181825)](#limitations)
+[![Acceptance](https://img.shields.io/badge/Acceptance_Criteria-1e1e2e?style=for-the-badge&labelColor=f38ba8&color=181825)](#verified-acceptance-criteria)
+
+</div>
+
+---
+
+All measurements were taken against the Go `sonik worker` binary. Memory figures report `VmHWM` (peak RSS) and post-run `VmRSS` of the `sonik worker` process, sampled from `/proc/<pid>/status`.
+
+## Summary
+
+- Highest throughput: 27.57 files/s with 8 workers and a 30 s cap, at 50.52 MB peak RSS.
+- Going from 4 to 8 workers (both with a 30 s cap) raised throughput from 23.00 to 27.57 files/s (+19.9%) and peak RSS from 46.24 MB to 50.52 MB (+9.3%).
+- 16 workers with no duration cap reached 26.36 files/s at 124.91 MB peak RSS. This run is not directly comparable with the 8-worker run because it analyzes the full duration (mean 14.41 s instead of 11.12 s).
+- Single unqueued `analyze` latency is 125 – 150 ms.
+- All profiles processed all 2,464 files with 0 errors.
+- Registering 3 pitch variants per file costs 2.72× the wall time of 1 variant for 3× the signatures. The store grows about 2.07 KB per signature in both runs.
+
+## Methodology and Environment
+
+| Item | Value |
+| :--- | :--- |
+| CPU model and core count | **TODO (maintainer)** |
+| RAM | **TODO (maintainer)** |
+| Operating system and kernel | **TODO (maintainer)** |
+| Storage type | **TODO (maintainer)** |
+| Go version | **TODO (maintainer)** |
+| `ffmpeg` version | **TODO (maintainer)** |
+| `fpcalc` (Chromaprint) version | **TODO (maintainer)** |
+| `sonik` version or commit | **TODO (maintainer)** |
+| Date of measurement | **TODO (maintainer)** |
+| Runs per profile (single run or average) | **TODO (maintainer)** |
+| Number of signatures in the store during analysis benchmarks | **TODO (maintainer)** |
+
+**TODO (maintainer):** add the exact commands or script used to reproduce these measurements.
+
+## Test Corpus Profile
+
+| Metric | Value |
+| :--- | ---: |
+| Total `.ogg` files | 2,464 |
+| Total disk size | 236.06 MB |
+| File size min / median (p50) | 0.39 KB / 57.68 KB |
+| File size p95 / max | 268.89 KB / 2,326.57 KB |
+| Mean audio duration (`--max-seconds 0`) | 14.41 s |
+
+**TODO (maintainer):** state where the 2,464 `.ogg` files come from.
+
+## Registration and Store Benchmarks (50 files of 40 KB or more, --concurrency 4)
+
+| Mode | Files / Signatures | Wall Time | Throughput (files/s) | Signatures/s | Peak RSS | End RSS | Store Size | Errors |
+| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
+| Base (`pitch_shifts`: `[0]`) | 50 / 50 | 3.33 s | 15.00 | 15.00 | 15.74 MB | 14.65 MB | 103.50 KB | 0 |
+| 3x Pitch (`pitch_shifts`: `[-2,0,2]`) | 50 / 150 | 9.06 s | 5.52 | 16.56 | 17.43 MB | 14.84 MB | 310.56 KB | 0 |
+
+**TODO (maintainer):** state why only files of 40 KB or more were used.
+
+## Full-Corpus Analysis Benchmarks (2,464 files per profile)
+
+> Note: p50/p95 queued latency reflects total elapsed time including semaphore wait when all 2,464 requests are submitted in a single burst. Single unqueued `analyze` latency is 125 – 150 ms. The profile used for this figure is not recorded.
+
+### Throughput and Latency
+
+| Profile | Workers (`--concurrency`) | Cap (`--max-seconds`) | Mean Analyzed Duration | Wall Time | Throughput (files/s) | Queued p50 | Queued p95 |
+| :--- | :---: | :---: | ---: | ---: | ---: | ---: | ---: |
+| Constrained | 2 | 15 s | 9.01 s | 185.28 s | 13.30 | 93.37 s | 176.20 s |
+| Balanced | 4 | 30 s | 11.12 s | 107.11 s | 23.00 | 54.02 s | 101.83 s |
+| High-spec | 8 | 30 s | 11.12 s | 89.39 s | 27.57 | 44.85 s | 84.98 s |
+| Unlimited stress | 16 | 0 | 14.41 s | 93.47 s | 26.36 | 46.65 s | 88.34 s |
+
+### Memory and Errors
+
+| Profile | Workers (`--concurrency`) | Peak RSS | End RSS | Errors |
+| :--- | :---: | ---: | ---: | :---: |
+| Constrained | 2 | 44.40 MB | 17.99 MB | 0 |
+| Balanced | 4 | 46.24 MB | 18.30 MB | 0 |
+| High-spec | 8 | 50.52 MB | 22.84 MB | 0 |
+| Unlimited stress | 16 | 124.91 MB | 45.45 MB | 0 |
+
+A cap of 0 means no duration limit. The Constrained profile (15 s cap) and the other capped profiles (30 s cap) differ in both workers and cap, so compare profiles only when the cap is the same: Balanced vs High-spec.
+
+## Limitations
+
+- Memory figures come from the `sonik worker` process only. They do not include the `ffmpeg` and `fpcalc` child processes, which `--concurrency` limits and which use additional memory.
+- The number of signatures in the store during the analysis benchmarks is not reported. `match` time depends on that number; these results do not show how it scales.
+- Queued `p50` and `p95` latencies depend on submitting all 2,464 requests in one burst. They measure queue wait and are not the latency of a single request.
+- Profiles differ in more than one setting (workers and cap), so only profiles with the same cap can be compared directly.
+
+## Verified Acceptance Criteria
+
+1. `go test -race ./...` passes with zero data races.
+2. Full 2,464-file corpus completes with `error_count == 0` across every tested profile.
+3. Concurrent `register` operations with and without pitch variants complete with 0 errors and valid atomic JSON store persistence.
+4. `sonik worker` peak RSS remains <= 51 MB up to 8 concurrent workers and <= 125 MB under 16-worker unlimited-duration burst stress. These figures cover the `sonik worker` process only (see Limitations).
+5. Short audio returning `Empty fingerprint` from `fpcalc` yields `has_sufficient_fingerprint: false` without error.
