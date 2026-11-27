@@ -106,6 +106,16 @@ ffmpeg -version
 fpcalc -version
 ```
 
+### Quick Install
+
+Linux, macOS, and Android / Termux:
+
+```bash
+curl -fsSL https://github.com/Irithell/sonik/releases/latest/download/install.sh | bash
+```
+
+The installer detects your OS and architecture, verifies the SHA-256 checksum, renames the binary to `sonik`, and installs it into `$PREFIX/bin`, `/usr/local/bin`, or `~/.local/bin`.
+
 ### Build
 
 Native build:
@@ -142,6 +152,10 @@ sonik analyze  [flags] <file | ->
 sonik list     [flags]
 sonik remove   [flags] --id <id>
 sonik worker   [flags]
+sonik doctor   [flags]
+sonik update
+sonik version
+sonik help
 ```
 
 ### Configuration

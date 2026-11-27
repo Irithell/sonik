@@ -6,7 +6,7 @@
 *.dll
 *.so
 *.dylib
-sonik
+/sonik
 
 # Test and coverage artifacts
 *.test
