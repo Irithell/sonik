@@ -1678,7 +1678,7 @@ func TestDoctorCLI_InspectsMultipleStoresWithoutCreatingMissingFiles(t *testing.
 		t.Fatalf("unexpected missing store doctor entry: %+v", got[3])
 	}
 
-	// Mismatched format (JSON payload in .db file): doctor reports error without modifying or overwriting file.
+	// Mismatched format (JSON payload in .db file): doctor reports ERR_STORE_IO without modifying or overwriting file.
 	badDBDir := t.TempDir()
 	badDB := filepath.Join(badDBDir, "wrong.db")
 	origContent := []byte(`{"version":2,"signatures":[]}`)
@@ -1690,8 +1690,9 @@ func TestDoctorCLI_InspectsMultipleStoresWithoutCreatingMissingFiles(t *testing.
 	badCfg.FpcalcPath = fp
 	badCfg.Stores = config.SingleStore(badDB)
 	out.Reset()
-	if err := executeDoctorCLI(&badCfg, &out); err == nil {
-		t.Fatalf("expected doctor error for JSON payload inside .db file")
+	err := executeDoctorCLI(&badCfg, &out)
+	if serrors.ExtractCode(err) != serrors.CodeStoreIO {
+		t.Fatalf("expected ERR_STORE_IO for JSON payload inside .db file, got %v", err)
 	}
 	afterContent, err := os.ReadFile(badDB)
 	if err != nil || string(afterContent) != string(origContent) {
@@ -1701,6 +1702,35 @@ func TestDoctorCLI_InspectsMultipleStoresWithoutCreatingMissingFiles(t *testing.
 		if _, statErr := os.Stat(sidecar); !os.IsNotExist(statErr) {
 			t.Fatalf("doctor must not create sidecar %s on format mismatch", sidecar)
 		}
+	}
+
+	// Non-existent store directory: writable is false, ERR_DEPENDENCY_MISSING returned, directory is NOT created.
+	noDir := filepath.Join(dir, "absent-parent", "nested")
+	noDirStore := filepath.Join(noDir, "sig.json")
+	noDirCfg := config.Default()
+	noDirCfg.FFmpegPath = ff
+	noDirCfg.FpcalcPath = fp
+	noDirCfg.Stores = config.SingleStore(noDirStore)
+	noDirData, noDirErr := inspectDoctor(&noDirCfg)
+	if serrors.ExtractCode(noDirErr) != serrors.CodeDependencyMissing {
+		t.Fatalf("expected ERR_DEPENDENCY_MISSING when store dir is missing, got %v", noDirErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "absent-parent")); !os.IsNotExist(statErr) {
+		t.Fatalf("doctor must not create missing store directory %s", noDir)
+	}
+	if noDirData["store_writable"] != false {
+		t.Fatalf("expected store_writable=false for missing dir, got %v", noDirData["store_writable"])
+	}
+	noDirStores := noDirData["stores"].([]map[string]any)
+	if noDirStores[0]["writable"] != false || noDirStores[0]["exists"] != false {
+		t.Fatalf("expected writable=false and exists=false for missing store dir, got %+v", noDirStores[0])
+	}
+
+	// Precedence: missing binary + corrupt store returns ERR_DEPENDENCY_MISSING first.
+	bothBadCfg := badCfg
+	bothBadCfg.FFmpegPath = filepath.Join(dir, "missing-ffmpeg")
+	if _, bothErr := inspectDoctor(&bothBadCfg); serrors.ExtractCode(bothErr) != serrors.CodeDependencyMissing {
+		t.Fatalf("expected ERR_DEPENDENCY_MISSING precedence when binary missing and store corrupt, got %v", bothErr)
 	}
 }
 

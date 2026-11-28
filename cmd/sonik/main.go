@@ -287,6 +287,15 @@ func runDoctor(cfg *config.Config, args []string) error {
 }
 
 func executeDoctorCLI(cfg *config.Config, out io.Writer) error {
+	data, err := inspectDoctor(cfg)
+	if err != nil {
+		return err
+	}
+	writeJSON(out, cliResponse{OK: true, Data: data}, cfg.Pretty)
+	return nil
+}
+
+func inspectDoctor(cfg *config.Config) (map[string]any, error) {
 	ffmpegPath, ffmpegErr := exec.LookPath(cfg.FFmpegPath)
 	fpcalcPath, fpcalcErr := exec.LookPath(cfg.FpcalcPath)
 
@@ -297,16 +306,19 @@ func executeDoctorCLI(cfg *config.Config, out io.Writer) error {
 	for i, sp := range cfg.Stores {
 		storePaths[i] = sp.Path
 		storeDir := filepath.Dir(sp.Path)
-		dirWritable := true
-		if err := os.MkdirAll(storeDir, 0o755); err != nil {
-			dirWritable = false
+		dirWritable := false
+		if info, statErr := os.Stat(storeDir); statErr == nil && info.IsDir() {
+			if tmp, err := os.CreateTemp(storeDir, ".sonik-doctor-*"); err == nil {
+				tmpPath := tmp.Name()
+				closeErr := tmp.Close()
+				_ = os.Remove(tmpPath)
+				if closeErr == nil {
+					dirWritable = true
+				}
+			}
+		}
+		if !dirWritable {
 			storeWritable = false
-		} else if tmp, err := os.CreateTemp(storeDir, ".sonik-doctor-*"); err != nil {
-			dirWritable = false
-			storeWritable = false
-		} else {
-			_ = tmp.Close()
-			_ = os.Remove(tmp.Name())
 		}
 
 		insp := store.InspectReadOnly(sp.Path, store.Format(cfg.StoreFormat))
@@ -331,7 +343,6 @@ func executeDoctorCLI(cfg *config.Config, out io.Writer) error {
 		storeChecks = append(storeChecks, entry)
 	}
 
-	ok := ffmpegErr == nil && fpcalcErr == nil && storeWritable && storesOK
 	primaryStore := ""
 	if len(storePaths) > 0 {
 		primaryStore = storePaths[0]
@@ -350,12 +361,22 @@ func executeDoctorCLI(cfg *config.Config, out io.Writer) error {
 		"stores":         storeChecks,
 	}
 
-	if !ok {
-		return serrors.New(serrors.CodeDependencyMissing, fmt.Sprintf("doctor check failed: ffmpeg_found=%v fpcalc_found=%v store_writable=%v stores_ok=%v", ffmpegErr == nil, fpcalcErr == nil, storeWritable, storesOK))
+	msg := fmt.Sprintf("doctor check failed: ffmpeg_found=%v fpcalc_found=%v store_writable=%v stores_ok=%v", ffmpegErr == nil, fpcalcErr == nil, storeWritable, storesOK)
+	// Precedence when multiple checks fail:
+	// 1. Missing external dependencies (ERR_DEPENDENCY_MISSING)
+	// 2. Missing or non-writable store directory (ERR_DEPENDENCY_MISSING, matching v0.1.1)
+	// 3. Existing store unreadable, corrupted, or format mismatch (ERR_STORE_IO)
+	if ffmpegErr != nil || fpcalcErr != nil {
+		return data, serrors.New(serrors.CodeDependencyMissing, msg)
+	}
+	if !storeWritable {
+		return data, serrors.New(serrors.CodeDependencyMissing, msg)
+	}
+	if !storesOK {
+		return data, serrors.New(serrors.CodeStoreIO, msg)
 	}
 
-	writeJSON(out, cliResponse{OK: true, Data: data}, cfg.Pretty)
-	return nil
+	return data, nil
 }
 
 func runUpdate(pretty bool) error {

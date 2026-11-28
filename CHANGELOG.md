@@ -36,4 +36,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `P1.1`: JSON store schema upgraded to version 2 (`{"version":2,"signatures":[...]}`), dropping `updated_at`, auto-upgrading v1 stores on write, and rejecting versions greater than 2 with `ERR_STORE_IO`.
 
 ### Fixed
+- `doctor` no longer creates missing store parent directories via `os.MkdirAll` (`writable: false` when absent) and returns `ERR_STORE_IO` when an existing store is unreadable or mismatched (keeping `ERR_DEPENDENCY_MISSING` precedence for missing tools and non-writable directories).
 - `P0.1`: `--timeout-ms` flag binding now updates `Config.ProcessTimeout` after flag parsing via `msDurationValue`.
