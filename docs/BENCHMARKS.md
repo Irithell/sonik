@@ -19,6 +19,7 @@
 [![Full Corpus](https://img.shields.io/badge/Full_Corpus-1e1e2e?style=for-the-badge&labelColor=f9e2af&color=181825)](#full-corpus-analysis-benchmarks-2464-files-per-profile)
 [![Limitations](https://img.shields.io/badge/Limitations-1e1e2e?style=for-the-badge&labelColor=fab387&color=181825)](#limitations)
 [![Acceptance](https://img.shields.io/badge/Acceptance_Criteria-1e1e2e?style=for-the-badge&labelColor=f38ba8&color=181825)](#verified-acceptance-criteria)
+[![Match Scaling](https://img.shields.io/badge/Match_Scaling-1e1e2e?style=for-the-badge&labelColor=74c7ec&color=181825)](#match-scaling)
 
 </div>
 
@@ -141,3 +142,5 @@ Synthetic matcher microbenchmarks run with `go test -run='^$' -bench='Benchmark(
 | `heavy` | 10000 | 610463874 | 610.46 | 2089512 | 6 |
 
 Match time grows linearly with the number of signatures: about 25 µs per signature in the realistic profile (0.25 ms at 10 signatures, 25.30 ms at 1,000, 252.54 ms at 10,000). At the store sizes in use today this cost is negligible compared to decoding and fingerprinting (about 130 ms per file), so no index is planned. If stores grow beyond a few thousand signatures, a candidate pre-filter should be designed first.
+
+See also: [Design: Local Matching](DESIGN_LOCAL_MATCHING.md).
