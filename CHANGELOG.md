@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-28
+
+### Fixed
+
+- install.sh no longer ends with an "unbound variable" error and a non-zero exit status after a successful install.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added
@@ -66,7 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configurable runtime limits (`--concurrency`, `--max-seconds`, `--max-bytes`, `--timeout-ms`, `--min-overlap`, `--silence-floor`, `--top-k`) and binary paths.
 - Standardized error catalog (`ERR_*`) and documentation (`README.md`, `ARCHITECTURE.md`, `ERROR_CODES.md`, `BENCHMARKS.md`).
 
-[Unreleased]: https://github.com/Irithell/sonik/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Irithell/sonik/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/Irithell/sonik/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Irithell/sonik/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Irithell/sonik/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Irithell/sonik/releases/tag/v0.1.0
