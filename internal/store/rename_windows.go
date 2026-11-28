@@ -11,12 +11,28 @@ import (
 )
 
 func renameFile(tmpPath, targetPath string) error {
-	const maxAttempts = 5
-	const retryDelay = 20 * time.Millisecond
+	return retryWindowsSharingError(func() error {
+		return os.Rename(tmpPath, targetPath)
+	})
+}
+
+func readFileShared(path string) ([]byte, error) {
+	var data []byte
+	err := retryWindowsSharingError(func() error {
+		var readErr error
+		data, readErr = os.ReadFile(path)
+		return readErr
+	})
+	return data, err
+}
+
+func retryWindowsSharingError(op func() error) error {
+	const maxAttempts = 8
+	const retryDelay = 15 * time.Millisecond
 
 	var err error
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		err = os.Rename(tmpPath, targetPath)
+		err = op()
 		if err == nil {
 			return nil
 		}

@@ -218,7 +218,7 @@ func (b *fileBackend) Close() error {
 }
 
 func (b *fileBackend) readFromDisk() ([]fingerprint.Signature, os.FileInfo, error) {
-	data, err := os.ReadFile(b.path)
+	data, err := readFileShared(b.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return []fingerprint.Signature{}, nil, nil
