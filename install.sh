@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -eu
+if (set -o pipefail) 2>/dev/null; then
+  set -o pipefail
+fi
 
 REPO="Irithell/sonik"
 BASE_URL="https://github.com/${REPO}/releases/latest/download"
