@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `P0.1`: Unit test suites under `-race` for `internal/config`, `internal/errors`, `internal/store`, `internal/engine`, and `cmd/sonik`, with an injectable media extractor interface and testable worker loop.
 
 ### Changed
+- Documentation clarification: `worker` dispatches requests concurrently and does not guarantee FIFO execution order even with `--concurrency 1`; callers must wait for an earlier response before sending a dependent request.
 - `P2.3`: `top_match`, `matches[]`, and `list` entries now always include `"store"` (via view structs, without storing it in signature files or `register` output); `register`, `remove`, `export`, and `import` require a single `--store`.
 - `P2.1`: `{variant}` ID placeholder sanitization distinguishes signed variants (`:` → `-`, `+`/`-` immediately after `:` → `p`/`m`, combined separator `+` → `_`, e.g., `pitch:+2` → `pitch-p2`, `pitch:-2` → `pitch-m2`, `pitch:+2+tempo:1.15` → `pitch-p2_tempo-1.15`), while `{filename}` keeps replacing characters outside `A-Za-z0-9._` with `-`.
 - `P2.1`: `created_at` on `register` is now sampled once per call and shared across all variants of that call.

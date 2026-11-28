@@ -114,7 +114,7 @@ On `stdin` EOF, the worker drains every already-read request without applying `-
 | `version` | — | `id` |
 | `ping` | — | `id` |
 
-`id` is optional. When present, it is copied unchanged into the response. Because requests run concurrently, responses can arrive in a different order than the requests. Always send a unique `id` when more than one request can be in flight, otherwise responses cannot be matched.
+`id` is optional. When present, it is copied unchanged into the response. Requests are dispatched concurrently and are not guaranteed to run in arrival order, even with `--concurrency 1`. A request that depends on an earlier one (for example `analyze` after `register`) must be sent after the earlier response arrives. Always send a unique `id` when more than one request can be in flight, otherwise responses cannot be matched.
 
 Each response is one JSON object on one line. A malformed line or an unknown `op` produces an `ERR_INVALID_REQUEST` error response. See [Error Codes](ERROR_CODES.md).
 
