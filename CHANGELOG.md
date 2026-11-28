@@ -1,7 +1,5 @@
 # Changelog
 
-**TODO (maintainer):** add the entries of versions released before this changelog existed.
-
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
@@ -38,3 +36,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `doctor` no longer creates missing store parent directories via `os.MkdirAll` (`writable: false` when absent) and returns `ERR_STORE_IO` when an existing store is unreadable or mismatched (keeping `ERR_DEPENDENCY_MISSING` precedence for missing tools and non-writable directories).
 - `P0.1`: `--timeout-ms` flag binding now updates `Config.ProcessTimeout` after flag parsing via `msDurationValue`.
+
+## [0.1.1] - 2026-11-27
+
+### Added
+
+- Self-installing `install.sh` script for Linux, macOS, and Android/Termux, with SHA-256 verification.
+- `help` command (`--help`, `-h`) with an ASCII banner, synopsis, flags, and usage examples.
+- `version` command (`--version`, `-v`) that prints version, OS, and architecture as JSON.
+- `update` command (`--update`) that checks GitHub Releases, verifies SHA-256, and replaces the binary atomically.
+- `doctor` command that checks `ffmpeg`, `fpcalc`, and whether the signature store directory is writable.
+
+## [0.1.0] - 2026-11-27
+
+### Added
+
+- CLI subcommands `register`, `analyze`, `list`, and `remove`, each printing structured JSON.
+- `worker` mode: concurrent line-delimited JSON over `stdin` and `stdout`, with no network ports.
+- Single-pass `ffmpeg` decode to 16 kHz mono `s16le` PCM, piped into `fpcalc` through `stdin`.
+- Acoustic signal computation on linear PCM: RMS, peak, crest factor, clipped ratio, audible RMS jump, and zero-crossing rate.
+- Sliding-window bit-level Hamming similarity matching with a distinct-label margin.
+- Optional pitch-shift variants generated at registration time (`--pitch-shifts`).
+- In-memory signature cache protected by `sync.RWMutex`, persisted with an atomic temporary-file rename.
+- Configurable runtime limits (`--concurrency`, `--max-seconds`, `--max-bytes`, `--timeout-ms`, `--min-overlap`, `--silence-floor`, `--top-k`) and binary paths.
+- Standardized error catalog (`ERR_*`) and documentation (`README.md`, `ARCHITECTURE.md`, `ERROR_CODES.md`, `BENCHMARKS.md`).
+
+[Unreleased]: https://github.com/Irithell/sonik/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Irithell/sonik/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/Irithell/sonik/releases/tag/v0.1.0
