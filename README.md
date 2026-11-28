@@ -388,7 +388,7 @@ Supported extensions under `--store-format auto` are `.jsonl` (`jsonl`), `.db`/`
 ./bin/sonik calibrate --store ./signatures.json --positives ./samples/pos --negatives ./samples/neg [--recursive]
 ```
 
-`calibrate` is read-only and CLI-only (no worker op). It analyzes recognized audio files (`.mp3`, `.ogg`, `.opus`, `.wav`, `.flac`, `.m4a`, `.aac`, `.webm`, `.mp4`, `.mkv`, `.wma`, ignoring hidden dotfiles) in `--positives` and `--negatives` against one or more `--store` paths using `--concurrency` workers, reports percentile statistics (`min`, `p05`, `p50`, `p95`, `max`, and `insufficient_fingerprint`), and finds `suggested_threshold` minimizing classification errors (`false_positives + false_negatives`) while breaking ties in favor of the widest margin around the midpoint. If either set yields zero valid scores, `suggested_threshold` is `null`. Failed files are reported under `errors` without aborting the run.
+`calibrate` is read-only and CLI-only (no worker op). It analyzes recognized audio files (`.ogg`, `.opus`, `.mp3`, `.wav`, `.flac`, `.m4a`, `.aac`, `.wma`) in `--positives` and `--negatives` against one or more `--store` paths using `--concurrency` workers, reports percentile statistics (`min`, `p05`, `p50`, `p95`, `max`, and `insufficient_fingerprint`), and selects `suggested_threshold` by sweeping candidates `0.00` to `1.00` in steps of `0.01` (`similarity >= threshold` predicts positive) to maximize balanced accuracy (`(positive_recall + negative_recall) / 2`), breaking ties in favor of the highest threshold. If either set yields zero valid scores, `suggested_threshold` is `null`. Failed files are reported under `errors` without aborting the run.
 
 ### Persistent Worker Mode
 

@@ -46,6 +46,70 @@ func TestOptimizeThreshold_OptimalAndTieBreak(t *testing.T) {
 	}
 }
 
+func TestOptimizeThreshold_BalancedAccuracyVsMinErrorsImbalanced(t *testing.T) {
+	// 10 positives in [0.60, 0.90] vs 200 negatives in [0.50, 0.70]:
+	// Balanced accuracy must select 0.60 (balAcc=0.95: TP=10, FN=0, TN=180, FP=20),
+	// whereas minimizing FP+FN selects a higher threshold (0.72 with FP+FN=6).
+	pos := []float64{0.60, 0.61, 0.63, 0.65, 0.67, 0.69, 0.72, 0.78, 0.84, 0.90}
+	neg := make([]float64, 0, 200)
+	for i := 0; i < 18; i++ {
+		for step := 50; step <= 59; step++ {
+			neg = append(neg, float64(step)/100.0)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		for step := 61; step <= 70; step++ {
+			neg = append(neg, float64(step)/100.0)
+		}
+	}
+	if len(pos) != 10 || len(neg) != 200 {
+		t.Fatalf("unexpected sample sizes pos=%d neg=%d", len(pos), len(neg))
+	}
+
+	gotThresh, gotConf := OptimizeThreshold(pos, neg)
+	if gotThresh == nil || *gotThresh != 0.60 {
+		t.Fatalf("expected balanced accuracy threshold 0.60, got %v", gotThresh)
+	}
+	wantConf := CalibrateConfusion{
+		TruePositives:  10,
+		FalseNegatives: 0,
+		TrueNegatives:  180,
+		FalsePositives: 20,
+	}
+	if gotConf == nil || *gotConf != wantConf {
+		t.Fatalf("expected confusion %+v, got %+v", wantConf, gotConf)
+	}
+
+	// Cross-check minimizing total error count (FP+FN) picks strictly higher threshold.
+	minErr := len(pos) + len(neg) + 1
+	minErrThresh := 0.0
+	for step := 0; step <= 100; step++ {
+		cand := float64(step) / 100.0
+		fn := 0
+		for _, s := range pos {
+			if s < cand {
+				fn++
+			}
+		}
+		fp := 0
+		for _, s := range neg {
+			if s >= cand {
+				fp++
+			}
+		}
+		if fn+fp <= minErr {
+			minErr = fn + fp
+			minErrThresh = cand
+		}
+	}
+	if minErr != 6 || minErrThresh != 0.72 {
+		t.Fatalf("expected min FP+FN=6 at highest tie 0.72, got err=%d at %.2f", minErr, minErrThresh)
+	}
+	if minErrThresh <= *gotThresh {
+		t.Fatalf("expected min-error threshold %.2f > balanced-accuracy threshold %.2f", minErrThresh, *gotThresh)
+	}
+}
+
 func TestCalibrate_ValidationErrorsReadOnlyStoresConcurrencyAndFailures(t *testing.T) {
 	dir := t.TempDir()
 	posDir := filepath.Join(dir, "pos")
