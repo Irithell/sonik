@@ -124,6 +124,12 @@ Native build:
 go build -o bin/sonik ./cmd/sonik
 ```
 
+Build with embedded release metadata (`version`, `commit`, `builtAt`):
+
+```bash
+go build -ldflags "-s -w -X main.version=v0.2.0 -X main.commit=$(git rev-parse --short HEAD) -X main.builtAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o bin/sonik ./cmd/sonik
+```
+
 Android / Termux on-device build:
 
 ```bash
@@ -147,7 +153,7 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o bin/sonik-windows-amd64.exe 
 ### Synopsis
 
 ```text
-sonik register [flags] --label <name> [--pitch-shifts -2,0,2] <file>
+sonik register [flags] --label <name> [--pitch-shifts -2,0,2] <file | ->
 sonik analyze  [flags] <file | ->
 sonik list     [flags]
 sonik remove   [flags] --id <id>
@@ -155,12 +161,13 @@ sonik worker   [flags]
 sonik doctor   [flags]
 sonik update
 sonik version
+sonik --version
 sonik help
 ```
 
 ### Configuration
 
-Setting `--max-seconds`, `--max-bytes`, or `--timeout-ms` to 0 disables the corresponding limit.
+Setting `--max-seconds`, `--max-bytes`, `--timeout-ms`, or `--lock-timeout-ms` to 0 disables the corresponding limit. The JSON store uses `<store>.lock` and auto-reload so concurrent `sonik` processes can share one store file safely.
 
 | Flag | Environment Variable | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -171,15 +178,21 @@ Setting `--max-seconds`, `--max-bytes`, or `--timeout-ms` to 0 disables the corr
 | `--max-seconds` | `SONIK_MAX_ANALYZE_SECONDS` | 60 | Max seconds decoded from the start of each input to bound processing time on long files |
 | `--max-bytes` | `SONIK_MAX_INPUT_BYTES` | 26214400 | Max accepted input size in bytes to reject oversized payloads before decoding |
 | `--timeout-ms` | `SONIK_PROCESS_TIMEOUT_MS` | 15000 | Max runtime per media subprocess before cancellation |
+| `--lock-timeout-ms` | `SONIK_LOCK_TIMEOUT_MS` | 5000 | Max wait for `<store>.lock` during writes; 0 waits indefinitely |
+| `--shutdown-timeout-ms` | `SONIK_SHUTDOWN_TIMEOUT_MS` | 10000 | Worker graceful shutdown timeout in ms after `SIGINT` or `SIGTERM`; 0 waits indefinitely |
 | `--min-overlap` | `SONIK_MIN_OVERLAP_FRAMES` | 8 | Minimum aligned Chromaprint frames required to score a pair; higher values reduce accidental matches on short clips |
 | `--silence-floor` | `SONIK_SILENCE_FLOOR_DB` | -50 | RMS threshold in dB below which 250 ms windows are ignored when computing `audible_max_jump_db` and `clipped_ratio` |
 | `--top-k` | `SONIK_TOP_K` | 5 | Number of highest-scoring candidates returned in `matches`; useful for inspecting runner-ups, alternative variants, or ambiguous ties |
+| `--id-pattern` | `SONIK_ID_PATTERN` | `{rand}` | Template used by `register` to generate signature `id` values |
+| `--dup-threshold` | `SONIK_DUP_THRESHOLD` | 0.85 | Similarity threshold in `[0,1]` for `WARN_POSSIBLE_DUPLICATE` warnings on `register`; 0 disables |
+| `--pretty` | `SONIK_PRETTY` | false | Pretty-print CLI JSON output with 2-space indentation; ignored in `worker` mode |
 | `--pitch-shifts` | — | 0 | Comma-separated semitone offsets generated during `register` so pitch-altered copies match without runtime transposition |
 
 ### Register a Reference
 
 ```bash
 ./bin/sonik register --store ./signatures.json --label alert-sample --pitch-shifts -2,0,2 ./reference.ogg
+cat ./reference.ogg | ./bin/sonik register --store ./signatures.json --label alert-sample -
 ```
 
 ```json
@@ -217,6 +230,32 @@ Setting `--max-seconds`, `--max-bytes`, or `--timeout-ms` to 0 disables the corr
 `register` creates one signature per value in `--pitch-shifts`; the value `0` produces the `original` variant. The example above therefore returns three signatures that share one label. Fingerprint arrays are shortened to two values for readability.
 
 `register` fails with `ERR_FINGERPRINT_TOO_SHORT` when the reference yields fewer frames than `--min-overlap`. See [Error Codes](docs/ERROR_CODES.md).
+
+If the newly registered audio has similarity `>= --dup-threshold` (default `0.85`, `0` disables) against an existing signature in the store, registration still succeeds with `ok: true` and adds a top-level `warnings` array containing `WARN_POSSIBLE_DUPLICATE` (`signature_id`, `label`, `variant`, `similarity`).
+
+#### Custom ID Patterns (`--id-pattern`)
+
+| Placeholder | Expands to |
+| :--- | :--- |
+| `{rand}` | 32 random lowercase hex characters (default) |
+| `{rand:N}` | `N` random lowercase hex characters (`1 <= N <= 32`) |
+| `{uuid}` | Random UUID v4, lowercase with hyphens |
+| `{hash}` | First 16 hex characters of the fingerprint SHA-256 |
+| `{hash:N}` | First `N` hex characters of the fingerprint SHA-256 (`1 <= N <= 64`) |
+| `{label}` | Slugified label (`a-z0-9` with Latin-1 accent transliteration, `-` separator) |
+| `{variant}` | Variant with characters outside `A-Za-z0-9._` replaced by `-` |
+| `{filename}` | Base filename without extension (`stdin` for stdin, `buffer` for `audio_base64`) |
+| `{year}`, `{month}`, `{day}`, `{hour}`, `{minute}`, `{second}` | UTC date/time components (`YYYY`, `MM`, `DD`, `HH`, `MM`, `SS`) |
+| `{date}`, `{time}`, `{datetime}` | `YYYYMMDD`, `HHMMSS`, `YYYYMMDDTHHMMSSZ` (UTC) |
+| `{unix}`, `{unix_ms}` | Unix timestamp in seconds or milliseconds |
+
+| Pattern | Possible `id` |
+| :--- | :--- |
+| `{rand}` (default) | `a0d299d50598a3e4cbbd92d02c769631` |
+| `{label}-{variant}` | `alert-sample-pitch--2` |
+| `{date}-{label}-{variant}-{rand:6}` | `20261128-alert-sample-original-3fa9c1` |
+| `{label}-{hash:8}` | `alert-sample-9c41d7e2` |
+| `{filename}_{unix}` | `reference_1796000000` |
 
 ### Analyze Audio
 
@@ -309,9 +348,10 @@ In this example `distinct_label_margin` is 0.2951 because the best signature of 
 ```bash
 ./bin/sonik list --store ./signatures.json
 ./bin/sonik remove --store ./signatures.json --id c1e9beac9ec5d6d83761413c94791bc5
+./bin/sonik remove --store ./signatures.json --label alert-sample
 ```
 
-`list` prints every registered signature. `remove --id` takes a signature `id` (from `register` or `list`), not a label, and deletes one signature. To delete a reference that was registered with several pitch shifts, call `remove` once per signature `id`.
+`list` prints every registered signature. `remove` accepts either `--id <id>` (deletes one signature and returns `{"removed_id":"..."}`) or `--label <name>` (atomically deletes every signature with that label and returns `{"removed":["..."]}`). Passing both or neither returns `ERR_INVALID_CONFIG`.
 
 ### Persistent Worker Mode
 
@@ -323,7 +363,9 @@ In this example `distinct_label_margin` is 0.2951 because the best signature of 
 {"id":"req-1","op":"analyze","file_path":"./input.ogg","top_k":5}
 ```
 
-The worker reads one JSON request per line from `stdin` and writes one JSON response per line to `stdout`. Supported operations are `analyze`, `register`, `list`, and `remove`. Requests run concurrently, so responses can arrive in a different order than the requests; send a unique `id` with every request and match responses by `id`.
+The worker reads one JSON request per line from `stdin` and writes one JSON response per line to `stdout`. When `--max-bytes` is greater than 0, lines longer than `--max-bytes * 4/3 + 4096` bytes receive an `ERR_INVALID_INPUT` response and the worker keeps reading. Supported operations are `analyze`, `register`, `list`, `remove`, `version`, and `ping`. For `analyze` and `register`, `audio_base64` must use standard Base64 encoding with padding (`=` when needed); unpadded or URL-safe Base64 returns `ERR_INVALID_INPUT`. Requests run concurrently, so responses can arrive in a different order than the requests; send a unique `id` with every request and match responses by `id`.
+
+On `stdin` EOF the worker stops reading, finishes all already-read requests without applying `--shutdown-timeout-ms`, flushes `stdout`, and exits 0. On the first `SIGINT` or `SIGTERM` it stops reading immediately, lets running requests finish up to `--shutdown-timeout-ms`, returns `ERR_SHUTTING_DOWN` for queued or timed-out requests, flushes `stdout`, and exits 1 if any request received `ERR_SHUTTING_DOWN` or 0 otherwise. A second `SIGINT` or `SIGTERM` cancels the remaining timeout immediately and forces hard shutdown.
 
 See [Architecture and Protocol](docs/ARCHITECTURE.md#worker-protocol-sonik-worker) for every operation, its fields, and more examples.
 

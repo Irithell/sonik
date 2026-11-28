@@ -1,0 +1,29 @@
+# Changelog
+
+**TODO (maintainer):** add the entries of versions released before this changelog existed.
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- `P2.6`: Duplicate similarity detection on `register` via `--dup-threshold` (`SONIK_DUP_THRESHOLD`, default `0.85`), emitting top-level `warnings` with `WARN_POSSIBLE_DUPLICATE` without failing registration.
+- `P2.5`: Atomic `remove --label` CLI flag and worker `remove` `label` field via `Backend.RemoveByLabel`, returning `{"removed":[...]}`.
+- `P2.1`: Custom ID templates via `--id-pattern` (`SONIK_ID_PATTERN`) and worker `id_pattern`, Latin-1 label slugification, `ERR_ID_CONFLICT` atomic collision detection, and random retry.
+- `P1.5`: `--pretty` CLI flag (`SONIK_PRETTY`) for 2-space indented CLI JSON output across all commands and errors (ignored in `worker` mode).
+- `P1.4`: `sonik register --label <name> -` stdin input and worker `register` `audio_base64` support, backed by unified `engine.AudioSource` and `Extractor.ExtractPitchShiftedFromBytes`.
+- `P1.3`: Graceful worker shutdown on EOF, `SIGINT`, and `SIGTERM` with `--shutdown-timeout-ms` (`SONIK_SHUTDOWN_TIMEOUT_MS`), `ERR_SHUTTING_DOWN`, and `bufio.Reader` line-limit enforcement.
+- `P1.2`: Cross-process `<store>.lock` locking (`flock` on Unix, `LockFileEx` on Windows), `--lock-timeout-ms` / `SONIK_LOCK_TIMEOUT_MS`, `ERR_STORE_LOCKED`, and automatic cache reload via `Backend.Changed`.
+- `P1.1`: `store.Backend` interface and `jsonBackend` implementation in `internal/store`.
+- `P0.2`: Build metadata (`commit`, `built_at`, `go_version`) in `sonik version` / `sonik --version` (evaluated before config/dependency checks) and worker `version` and `ping` operations.
+- `P0.1`: Unit test suites under `-race` for `internal/config`, `internal/errors`, `internal/store`, `internal/engine`, and `cmd/sonik`, with an injectable media extractor interface and testable worker loop.
+
+### Changed
+- `P2.1`: `created_at` on `register` is now sampled once per call and shared across all variants of that call.
+- `P1.1`: JSON store schema upgraded to version 2 (`{"version":2,"signatures":[...]}`), dropping `updated_at`, auto-upgrading v1 stores on write, and rejecting versions greater than 2 with `ERR_STORE_IO`.
+
+### Fixed
+- `P0.1`: `--timeout-ms` flag binding now updates `Config.ProcessTimeout` after flag parsing via `msDurationValue`.

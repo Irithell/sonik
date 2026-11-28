@@ -1,5 +1,5 @@
 # Binaries and build artifacts
-/bin/
+bin/
 /dist/
 *.exe
 *.exe~
@@ -13,8 +13,14 @@
 *.out
 coverage.txt
 
-# Local data and temporary files
+# Local data, stores, and temporary files
 /data/
+sonik-signatures.json
+*.lock
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
 *.tmp
 .DS_Store
 Thumbs.db

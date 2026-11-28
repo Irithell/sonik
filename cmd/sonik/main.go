@@ -16,11 +16,14 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/Irithell/sonik/internal/config"
@@ -30,13 +33,18 @@ import (
 
 const repoSlug = "Irithell/sonik"
 
-// version is set at build time via -ldflags "-X main.version=v0.1.1".
-var version = "dev"
+// Build metadata variables injected via -ldflags.
+var (
+	version = "dev"
+	commit  = "unknown"
+	builtAt = "unknown"
+)
 
 type cliResponse struct {
-	OK    bool           `json:"ok"`
-	Data  any            `json:"data,omitempty"`
-	Error *cliErrorEntry `json:"error,omitempty"`
+	OK       bool             `json:"ok"`
+	Data     any              `json:"data,omitempty"`
+	Warnings []engine.Warning `json:"warnings,omitempty"`
+	Error    *cliErrorEntry   `json:"error,omitempty"`
 }
 
 type cliErrorEntry struct {
@@ -51,15 +59,17 @@ type workerRequest struct {
 	AudioBase64 string    `json:"audio_base64,omitempty"`
 	Label       string    `json:"label,omitempty"`
 	SignatureID string    `json:"signature_id,omitempty"`
+	IDPattern   string    `json:"id_pattern,omitempty"`
 	PitchShifts []float64 `json:"pitch_shifts,omitempty"`
 	TopK        int       `json:"top_k,omitempty"`
 }
 
 type workerResponse struct {
-	ID    string         `json:"id,omitempty"`
-	OK    bool           `json:"ok"`
-	Data  any            `json:"data,omitempty"`
-	Error *cliErrorEntry `json:"error,omitempty"`
+	ID       string           `json:"id,omitempty"`
+	OK       bool             `json:"ok"`
+	Data     any              `json:"data,omitempty"`
+	Warnings []engine.Warning `json:"warnings,omitempty"`
+	Error    *cliErrorEntry   `json:"error,omitempty"`
 }
 
 type githubRelease struct {
@@ -83,29 +93,24 @@ func main() {
 		printHelp()
 		return
 	case "version", "--version", "-v":
-		writeJSON(os.Stdout, cliResponse{
-			OK: true,
-			Data: map[string]string{
-				"version": version,
-				"os":      runtime.GOOS,
-				"arch":    runtime.GOARCH,
-			},
-		})
-		return
+		err = runVersion(&cfg, args)
+		if err == nil {
+			return
+		}
 	case "update", "--update":
-		err = runUpdate()
+		err = runUpdate(cfg.Pretty)
 	case "doctor":
-		err = runDoctor(cfg, args)
+		err = runDoctor(&cfg, args)
 	case "analyze":
-		err = runAnalyze(cfg, logger, args)
+		err = runAnalyze(&cfg, logger, args)
 	case "register":
-		err = runRegister(cfg, logger, args)
+		err = runRegister(&cfg, logger, args)
 	case "list":
-		err = runList(cfg, logger, args)
+		err = runList(&cfg, logger, args)
 	case "remove":
-		err = runRemove(cfg, logger, args)
+		err = runRemove(&cfg, logger, args)
 	case "worker":
-		err = runWorker(cfg, logger, args)
+		err = runWorker(&cfg, logger, args)
 	default:
 		err = serrors.New(serrors.CodeInvalidRequest, fmt.Sprintf("unknown subcommand: %s", subcommand))
 	}
@@ -118,7 +123,7 @@ func main() {
 				Code:    code,
 				Message: err.Error(),
 			},
-		})
+		}, cfg.Pretty)
 		os.Exit(1)
 	}
 }
@@ -141,7 +146,7 @@ COMMANDS:
     register [flags] --label <name> <file>   Register a reference audio signature
     analyze  [flags] <file | ->              Analyze audio and return ranked matches + signals
     list     [flags]                         List all registered signatures
-    remove   [flags] --id <id>               Remove a signature by ID
+    remove   [flags] (--id <id> | --label <name>)  Remove signatures by ID or label
     worker   [flags]                         Run persistent JSON-lines worker on stdin/stdout
     doctor   [flags]                         Verify ffmpeg, fpcalc, and store directory access
     update                                   Download and install the latest sonik release
@@ -159,6 +164,9 @@ COMMON FLAGS:
     --min-overlap <frames>  Minimum overlapping Chromaprint frames (default: 8)
     --silence-floor <dB>    Silence floor in dB for jump calculation (default: -50)
     --top-k <n>             Max ranked matches returned (default: 5)
+    --id-pattern <pattern>  Custom ID template for register (default: {rand})
+    --dup-threshold <0..1>  Duplicate similarity warning threshold, 0 disables (default: 0.85)
+    --pretty                Pretty-print CLI JSON output (ignored in worker mode)
 
 EXAMPLES:
     sonik register --label alert-sample --pitch-shifts -2,0,2 ./reference.ogg
@@ -170,6 +178,21 @@ EXAMPLES:
 `, version, runtime.GOOS, runtime.GOARCH)
 }
 
+type msDurationValue time.Duration
+
+func (m *msDurationValue) String() string {
+	return strconv.Itoa(int(time.Duration(*m) / time.Millisecond))
+}
+
+func (m *msDurationValue) Set(val string) error {
+	ms, err := strconv.Atoi(val)
+	if err != nil {
+		return err
+	}
+	*m = msDurationValue(time.Duration(ms) * time.Millisecond)
+	return nil
+}
+
 func bindCommonFlags(fs *flag.FlagSet, cfg *config.Config) {
 	fs.StringVar(&cfg.StorePath, "store", cfg.StorePath, "path to signature store JSON file")
 	fs.StringVar(&cfg.FFmpegPath, "ffmpeg", cfg.FFmpegPath, "path to ffmpeg binary")
@@ -179,15 +202,35 @@ func bindCommonFlags(fs *flag.FlagSet, cfg *config.Config) {
 	fs.Int64Var(&cfg.MaxInputBytes, "max-bytes", cfg.MaxInputBytes, "maximum input size in bytes (0 for unlimited)")
 	fs.IntVar(&cfg.MinOverlapFrames, "min-overlap", cfg.MinOverlapFrames, "minimum overlapping fingerprint frames")
 	fs.Float64Var(&cfg.SilenceFloorDB, "silence-floor", cfg.SilenceFloorDB, "silence floor threshold in dB")
-	timeoutMs := int(cfg.ProcessTimeout / time.Millisecond)
-	fs.IntVar(&timeoutMs, "timeout-ms", timeoutMs, "subprocess timeout in milliseconds (0 for unlimited)")
-	cfg.ProcessTimeout = time.Duration(timeoutMs) * time.Millisecond
+	fs.Var((*msDurationValue)(&cfg.ProcessTimeout), "timeout-ms", "subprocess timeout in milliseconds (0 for unlimited)")
+	fs.Var((*msDurationValue)(&cfg.LockTimeout), "lock-timeout-ms", "store file lock timeout in milliseconds (0 to wait indefinitely)")
+	fs.Var((*msDurationValue)(&cfg.ShutdownTimeout), "shutdown-timeout-ms", "worker graceful shutdown timeout in milliseconds (0 to wait indefinitely)")
+	fs.StringVar(&cfg.IDPattern, "id-pattern", cfg.IDPattern, "custom signature ID template for register")
+	fs.Float64Var(&cfg.DupThreshold, "dup-threshold", cfg.DupThreshold, "duplicate similarity warning threshold on register (0 disables)")
+	fs.BoolVar(&cfg.Pretty, "pretty", cfg.Pretty, "pretty-print JSON output (ignored in worker mode)")
 }
 
-func runDoctor(cfg config.Config, args []string) error {
+func runVersion(cfg *config.Config, args []string) error {
+	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	bindCommonFlags(fs, cfg)
+	if err := fs.Parse(args); err != nil {
+		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid version flags", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return serrors.Wrap(serrors.CodeInvalidConfig, "invalid configuration", err)
+	}
+	writeJSON(os.Stdout, cliResponse{
+		OK:   true,
+		Data: versionPayload(),
+	}, cfg.Pretty)
+	return nil
+}
+
+func runDoctor(cfg *config.Config, args []string) error {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	bindCommonFlags(fs, &cfg)
+	bindCommonFlags(fs, cfg)
 	if err := fs.Parse(args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid doctor flags", err)
 	}
@@ -223,11 +266,11 @@ func runDoctor(cfg config.Config, args []string) error {
 		return serrors.New(serrors.CodeDependencyMissing, fmt.Sprintf("doctor check failed: ffmpeg_found=%v fpcalc_found=%v store_writable=%v", ffmpegErr == nil, fpcalcErr == nil, storeWritable))
 	}
 
-	writeJSON(os.Stdout, cliResponse{OK: true, Data: data})
+	writeJSON(os.Stdout, cliResponse{OK: true, Data: data}, cfg.Pretty)
 	return nil
 }
 
-func runUpdate() error {
+func runUpdate(pretty bool) error {
 	client := &http.Client{Timeout: 30 * time.Second}
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoSlug)
 	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
@@ -258,7 +301,7 @@ func runUpdate() error {
 				"updated": false,
 				"version": version,
 			},
-		})
+		}, pretty)
 		return nil
 	}
 
@@ -332,7 +375,7 @@ func runUpdate() error {
 			"new_version":      rel.TagName,
 			"path":             exePath,
 		},
-	})
+	}, pretty)
 	return nil
 }
 
@@ -365,10 +408,33 @@ func parseChecksumForAsset(checksums string, assetName string) string {
 	return ""
 }
 
-func runAnalyze(cfg config.Config, logger *slog.Logger, args []string) error {
+func readStdinLimited(r io.Reader, maxBytes int64) ([]byte, error) {
+	var data []byte
+	var err error
+	if maxBytes > 0 {
+		data, err = io.ReadAll(io.LimitReader(r, maxBytes+1))
+	} else {
+		data, err = io.ReadAll(r)
+	}
+	if err != nil {
+		return nil, serrors.Wrap(serrors.CodeInvalidInput, "failed to read audio from stdin", err)
+	}
+	if len(data) == 0 {
+		return nil, serrors.New(serrors.CodeInvalidInput, "input audio is empty")
+	}
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
+		return nil, serrors.New(
+			serrors.CodeInvalidInput,
+			fmt.Sprintf("input audio exceeds max_input_bytes (%d > %d)", len(data), maxBytes),
+		)
+	}
+	return data, nil
+}
+
+func runAnalyze(cfg *config.Config, logger *slog.Logger, args []string) error {
 	fs := flag.NewFlagSet("analyze", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	bindCommonFlags(fs, &cfg)
+	bindCommonFlags(fs, cfg)
 	topK := cfg.TopK
 	fs.IntVar(&topK, "top-k", topK, "maximum ranked matches to return")
 
@@ -376,7 +442,7 @@ func runAnalyze(cfg config.Config, logger *slog.Logger, args []string) error {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid analyze flags", err)
 	}
 
-	analyzer, err := engine.New(cfg, logger)
+	analyzer, err := engine.New(*cfg, logger)
 	if err != nil {
 		return err
 	}
@@ -389,9 +455,9 @@ func runAnalyze(cfg config.Config, logger *slog.Logger, args []string) error {
 	ctx := context.Background()
 	var result engine.AnalysisResult
 	if target == "-" {
-		raw, readErr := io.ReadAll(os.Stdin)
+		raw, readErr := readStdinLimited(os.Stdin, cfg.MaxInputBytes)
 		if readErr != nil {
-			return serrors.Wrap(serrors.CodeInvalidInput, "failed to read audio from stdin", readErr)
+			return readErr
 		}
 		result, err = analyzer.AnalyzeBytes(ctx, raw, topK)
 	} else {
@@ -401,14 +467,14 @@ func runAnalyze(cfg config.Config, logger *slog.Logger, args []string) error {
 		return err
 	}
 
-	writeJSON(os.Stdout, cliResponse{OK: true, Data: result})
+	writeJSON(os.Stdout, cliResponse{OK: true, Data: result}, cfg.Pretty)
 	return nil
 }
 
-func runRegister(cfg config.Config, logger *slog.Logger, args []string) error {
+func runRegister(cfg *config.Config, logger *slog.Logger, args []string) error {
 	fs := flag.NewFlagSet("register", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	bindCommonFlags(fs, &cfg)
+	bindCommonFlags(fs, cfg)
 
 	var label string
 	var pitchList string
@@ -419,9 +485,26 @@ func runRegister(cfg config.Config, logger *slog.Logger, args []string) error {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid register flags", err)
 	}
 
-	target := fs.Arg(0)
+	analyzer, err := engine.New(*cfg, logger)
+	if err != nil {
+		return err
+	}
+
+	return executeRegisterCLI(context.Background(), *cfg, analyzer, os.Stdin, os.Stdout, label, pitchList, fs.Arg(0))
+}
+
+func executeRegisterCLI(
+	ctx context.Context,
+	cfg config.Config,
+	analyzer *engine.Analyzer,
+	in io.Reader,
+	out io.Writer,
+	label string,
+	pitchList string,
+	target string,
+) error {
 	if target == "" {
-		return serrors.New(serrors.CodeInvalidInput, "missing audio file path")
+		return serrors.New(serrors.CodeInvalidInput, "missing audio file path or '-' for stdin")
 	}
 
 	shifts, err := parsePitchShifts(pitchList)
@@ -429,32 +512,44 @@ func runRegister(cfg config.Config, logger *slog.Logger, args []string) error {
 		return serrors.Wrap(serrors.CodeInvalidInput, "invalid pitch-shifts list", err)
 	}
 
-	analyzer, err := engine.New(cfg, logger)
-	if err != nil {
-		return err
+	var src engine.AudioSource
+	if target == "-" {
+		raw, readErr := readStdinLimited(in, cfg.MaxInputBytes)
+		if readErr != nil {
+			return readErr
+		}
+		src = engine.AudioSource{
+			Data:       raw,
+			SourceName: "stdin",
+		}
+	} else {
+		src = engine.AudioSource{
+			FilePath:   target,
+			SourceName: engine.SourceNameFromPath(target),
+		}
 	}
 
-	created, err := analyzer.RegisterFile(context.Background(), target, label, engine.RegisterOptions{
+	created, warnings, err := analyzer.RegisterWithWarnings(ctx, src, label, engine.RegisterOptions{
 		PitchShiftsSemitones: shifts,
 	})
 	if err != nil {
 		return err
 	}
 
-	writeJSON(os.Stdout, cliResponse{OK: true, Data: created})
+	writeJSON(out, cliResponse{OK: true, Data: created, Warnings: warnings}, cfg.Pretty)
 	return nil
 }
 
-func runList(cfg config.Config, logger *slog.Logger, args []string) error {
+func runList(cfg *config.Config, logger *slog.Logger, args []string) error {
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	bindCommonFlags(fs, &cfg)
+	bindCommonFlags(fs, cfg)
 
 	if err := fs.Parse(args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid list flags", err)
 	}
 
-	analyzer, err := engine.New(cfg, logger)
+	analyzer, err := engine.New(*cfg, logger)
 	if err != nil {
 		return err
 	}
@@ -464,107 +559,385 @@ func runList(cfg config.Config, logger *slog.Logger, args []string) error {
 		return err
 	}
 
-	writeJSON(os.Stdout, cliResponse{OK: true, Data: items})
+	writeJSON(os.Stdout, cliResponse{OK: true, Data: items}, cfg.Pretty)
 	return nil
 }
 
-func runRemove(cfg config.Config, logger *slog.Logger, args []string) error {
+func runRemove(cfg *config.Config, logger *slog.Logger, args []string) error {
 	fs := flag.NewFlagSet("remove", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	bindCommonFlags(fs, &cfg)
+	bindCommonFlags(fs, cfg)
 
 	var id string
+	var label string
 	fs.StringVar(&id, "id", "", "signature ID to remove")
+	fs.StringVar(&label, "label", "", "signature label to remove all matching signatures")
 
 	if err := fs.Parse(args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid remove flags", err)
 	}
-	if id == "" {
-		return serrors.New(serrors.CodeInvalidInput, "missing --id flag")
+	if (id == "") == (label == "") {
+		return serrors.New(serrors.CodeInvalidConfig, "remove requires exactly one of --id or --label")
 	}
 
-	analyzer, err := engine.New(cfg, logger)
+	analyzer, err := engine.New(*cfg, logger)
 	if err != nil {
 		return err
 	}
 
-	if err := analyzer.RemoveSignature(id); err != nil {
-		return err
+	return executeRemoveCLI(cfg.Pretty, analyzer, os.Stdout, id, label)
+}
+
+func executeRemoveCLI(pretty bool, analyzer *engine.Analyzer, out io.Writer, id, label string) error {
+	if (id == "") == (label == "") {
+		return serrors.New(serrors.CodeInvalidConfig, "remove requires exactly one of --id or --label")
 	}
 
-	writeJSON(os.Stdout, cliResponse{OK: true, Data: map[string]string{"removed_id": id}})
+	if id != "" {
+		if err := analyzer.RemoveSignature(id); err != nil {
+			return err
+		}
+		writeJSON(out, cliResponse{OK: true, Data: map[string]string{"removed_id": id}}, pretty)
+		return nil
+	}
+
+	removed, err := analyzer.RemoveByLabel(label)
+	if err != nil {
+		return err
+	}
+	writeJSON(out, cliResponse{OK: true, Data: map[string]any{"removed": removed}}, pretty)
 	return nil
 }
 
-func runWorker(cfg config.Config, logger *slog.Logger, args []string) error {
+func runWorker(cfg *config.Config, logger *slog.Logger, args []string) error {
 	fs := flag.NewFlagSet("worker", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	bindCommonFlags(fs, &cfg)
+	bindCommonFlags(fs, cfg)
 
 	if err := fs.Parse(args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid worker flags", err)
 	}
 
-	analyzer, err := engine.New(cfg, logger)
+	analyzer, err := engine.New(*cfg, logger)
 	if err != nil {
 		return err
 	}
 
-	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 0, 1024*1024), 64*1024*1024)
+	stopReading, cancelRead := context.WithCancel(context.Background())
+	defer cancelRead()
+	hardCtx, hardCancel := context.WithCancel(context.Background())
+	defer hardCancel()
 
-	var outMu sync.Mutex
-	var wg sync.WaitGroup
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
 
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
+	go func() {
+		select {
+		case <-sigCh:
+			cancelRead()
+		case <-hardCtx.Done():
+			return
 		}
-
-		var req workerRequest
-		if unmarshalErr := json.Unmarshal([]byte(line), &req); unmarshalErr != nil {
-			outMu.Lock()
-			writeJSON(os.Stdout, workerResponse{
-				OK: false,
-				Error: &cliErrorEntry{
-					Code:    serrors.CodeInvalidRequest,
-					Message: "invalid JSON request",
-				},
-			})
-			outMu.Unlock()
-			continue
+		select {
+		case <-sigCh:
+			hardCancel()
+		case <-hardCtx.Done():
+			return
 		}
+	}()
 
-		wg.Add(1)
-		go func(r workerRequest) {
-			defer wg.Done()
-			resp := handleWorkerRequest(context.Background(), analyzer, r)
-			outMu.Lock()
-			writeJSON(os.Stdout, resp)
-			outMu.Unlock()
-		}(req)
+	exitCode, err := runWorkerLoop(stopReading, hardCtx, hardCancel, os.Stdin, os.Stdout, analyzer, workerLoopOptions{
+		maxConcurrency:  cfg.MaxConcurrency,
+		maxInputBytes:   cfg.MaxInputBytes,
+		shutdownTimeout: cfg.ShutdownTimeout,
+	})
+	if err != nil {
+		return err
 	}
-
-	wg.Wait()
-	if scanErr := scanner.Err(); scanErr != nil {
-		return serrors.Wrap(serrors.CodeInvalidRequest, "worker stdin read failed", scanErr)
+	if exitCode != 0 {
+		os.Exit(exitCode)
 	}
 	return nil
 }
 
-func handleWorkerRequest(ctx context.Context, analyzer *engine.Analyzer, req workerRequest) workerResponse {
+type workerLoopOptions struct {
+	maxConcurrency  int
+	maxInputBytes   int64
+	shutdownTimeout time.Duration
+	onLineRead      func(id string)
+}
+
+type readLineResult struct {
+	line    string
+	tooLong bool
+	err     error
+}
+
+func readLineWithLimit(r *bufio.Reader, maxLineBytes int64) (string, bool, error) {
+	var buf []byte
+	exceeded := false
+
+	for {
+		frag, err := r.ReadSlice('\n')
+		if !exceeded {
+			if maxLineBytes > 0 && int64(len(buf))+int64(len(frag)) > maxLineBytes {
+				exceeded = true
+				buf = nil
+			} else {
+				buf = append(buf, frag...)
+			}
+		}
+
+		if err == nil {
+			break
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err == io.EOF {
+			if len(buf) == 0 && !exceeded {
+				return "", false, io.EOF
+			}
+			break
+		}
+		return "", false, err
+	}
+
+	if exceeded {
+		return "", true, nil
+	}
+	return strings.TrimSpace(string(buf)), false, nil
+}
+
+func runWorkerLoop(
+	stopReading context.Context,
+	hardCtx context.Context,
+	hardCancel context.CancelFunc,
+	in io.Reader,
+	out io.Writer,
+	analyzer *engine.Analyzer,
+	opts workerLoopOptions,
+) (int, error) {
+	maxConcurrency := opts.maxConcurrency
+	if maxConcurrency < 1 {
+		maxConcurrency = 1
+	}
+
+	var maxLineBytes int64
+	if opts.maxInputBytes > 0 {
+		maxLineBytes = (opts.maxInputBytes*4)/3 + 4096
+	}
+
+	if hardCtx == nil {
+		var cancel context.CancelFunc
+		hardCtx, cancel = context.WithCancel(context.Background())
+		hardCancel = cancel
+		defer cancel()
+	}
+
+	bufOut := bufio.NewWriter(out)
+	var outMu sync.Mutex
+	writeResp := func(v any) {
+		outMu.Lock()
+		writeJSON(bufOut, v, false)
+		_ = bufOut.Flush()
+		outMu.Unlock()
+	}
+
+	sem := make(chan struct{}, maxConcurrency)
+	var wg sync.WaitGroup
+	var hadShutdownFailure atomic.Bool
+
+	linesCh := make(chan readLineResult)
+	go func() {
+		defer close(linesCh)
+		reader := bufio.NewReaderSize(in, 64*1024)
+		for {
+			line, tooLong, err := readLineWithLimit(reader, maxLineBytes)
+			if err == io.EOF {
+				return
+			}
+			select {
+			case linesCh <- readLineResult{line: line, tooLong: tooLong, err: err}:
+			case <-stopReading.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	var readErr error
+	signaled := false
+
+readLoop:
+	for {
+		select {
+		case <-stopReading.Done():
+			signaled = true
+			break readLoop
+		case res, ok := <-linesCh:
+			if !ok {
+				break readLoop
+			}
+			if res.err != nil {
+				readErr = serrors.Wrap(serrors.CodeInvalidRequest, "worker stdin read failed", res.err)
+				break readLoop
+			}
+			if res.tooLong {
+				writeResp(workerResponse{
+					OK: false,
+					Error: &cliErrorEntry{
+						Code:    serrors.CodeInvalidInput,
+						Message: serrors.New(serrors.CodeInvalidInput, "worker request line exceeds maximum length").Error(),
+					},
+				})
+				continue
+			}
+			if res.line == "" {
+				continue
+			}
+
+			var req workerRequest
+			if unmarshalErr := json.Unmarshal([]byte(res.line), &req); unmarshalErr != nil {
+				writeResp(workerResponse{
+					OK: false,
+					Error: &cliErrorEntry{
+						Code:    serrors.CodeInvalidRequest,
+						Message: "invalid JSON request",
+					},
+				})
+				continue
+			}
+
+			if opts.onLineRead != nil {
+				opts.onLineRead(req.ID)
+			}
+
+			wg.Add(1)
+			go func(r workerRequest) {
+				defer wg.Done()
+
+				sendShuttingDown := func() {
+					hadShutdownFailure.Store(true)
+					err := serrors.New(serrors.CodeShuttingDown, "worker is shutting down")
+					writeResp(workerResponse{
+						ID: r.ID,
+						OK: false,
+						Error: &cliErrorEntry{
+							Code:    serrors.CodeShuttingDown,
+							Message: err.Error(),
+						},
+					})
+				}
+
+				if stopReading.Err() != nil {
+					sendShuttingDown()
+					return
+				}
+
+				select {
+				case sem <- struct{}{}:
+				case <-stopReading.Done():
+					sendShuttingDown()
+					return
+				}
+				defer func() { <-sem }()
+
+				resp := handleWorkerRequest(hardCtx, analyzer, r, opts.maxInputBytes)
+				if !resp.OK && resp.Error != nil && resp.Error.Code == serrors.CodeShuttingDown {
+					hadShutdownFailure.Store(true)
+				}
+				writeResp(resp)
+			}(req)
+		}
+	}
+
+	if stopReading.Err() != nil {
+		signaled = true
+	}
+
+	if signaled {
+		doneCh := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(doneCh)
+		}()
+
+		if opts.shutdownTimeout > 0 {
+			timer := time.NewTimer(opts.shutdownTimeout)
+			select {
+			case <-doneCh:
+				timer.Stop()
+			case <-timer.C:
+				if hardCancel != nil {
+					hardCancel()
+				}
+				<-doneCh
+			case <-hardCtx.Done():
+				timer.Stop()
+				<-doneCh
+			}
+		} else {
+			select {
+			case <-doneCh:
+			case <-hardCtx.Done():
+				<-doneCh
+			}
+		}
+	} else {
+		wg.Wait()
+	}
+
+	outMu.Lock()
+	_ = bufOut.Flush()
+	outMu.Unlock()
+
+	if readErr != nil {
+		return 1, readErr
+	}
+	if signaled && hadShutdownFailure.Load() {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func decodeAudioBase64(encoded string, maxBytes int64) ([]byte, error) {
+	if maxBytes > 0 && int64(base64.StdEncoding.DecodedLen(len(encoded))) > maxBytes {
+		return nil, serrors.New(
+			serrors.CodeInvalidInput,
+			fmt.Sprintf("decoded audio_base64 exceeds max_input_bytes (> %d)", maxBytes),
+		)
+	}
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, serrors.Wrap(serrors.CodeInvalidInput, "invalid audio_base64 payload", err)
+	}
+	if len(raw) == 0 {
+		return nil, serrors.New(serrors.CodeInvalidInput, "input audio is empty")
+	}
+	if maxBytes > 0 && int64(len(raw)) > maxBytes {
+		return nil, serrors.New(
+			serrors.CodeInvalidInput,
+			fmt.Sprintf("input audio exceeds max_input_bytes (%d > %d)", len(raw), maxBytes),
+		)
+	}
+	return raw, nil
+}
+
+func handleWorkerRequest(ctx context.Context, analyzer *engine.Analyzer, req workerRequest, maxInputBytes int64) workerResponse {
 	var data any
+	var warnings []engine.Warning
 	var err error
 
 	switch req.Op {
 	case "analyze":
 		if req.AudioBase64 != "" {
 			var raw []byte
-			raw, err = base64.StdEncoding.DecodeString(req.AudioBase64)
-			if err != nil {
-				err = serrors.Wrap(serrors.CodeInvalidInput, "invalid audio_base64 payload", err)
-			} else {
+			raw, err = decodeAudioBase64(req.AudioBase64, maxInputBytes)
+			if err == nil {
 				data, err = analyzer.AnalyzeBytes(ctx, raw, req.TopK)
 			}
 		} else if req.FilePath != "" {
@@ -573,39 +946,77 @@ func handleWorkerRequest(ctx context.Context, analyzer *engine.Analyzer, req wor
 			err = serrors.New(serrors.CodeInvalidInput, "analyze requires file_path or audio_base64")
 		}
 	case "register":
-		data, err = analyzer.RegisterFile(ctx, req.FilePath, req.Label, engine.RegisterOptions{
-			PitchShiftsSemitones: req.PitchShifts,
-		})
+		hasFile := req.FilePath != ""
+		hasB64 := req.AudioBase64 != ""
+		if hasFile == hasB64 {
+			err = serrors.New(serrors.CodeInvalidRequest, "register requires exactly one of file_path or audio_base64")
+		} else if hasB64 {
+			var raw []byte
+			raw, err = decodeAudioBase64(req.AudioBase64, maxInputBytes)
+			if err == nil {
+				data, warnings, err = analyzer.RegisterWithWarnings(ctx, engine.AudioSource{
+					Data:       raw,
+					SourceName: "buffer",
+				}, req.Label, engine.RegisterOptions{
+					PitchShiftsSemitones: req.PitchShifts,
+					IDPattern:            req.IDPattern,
+				})
+			}
+		} else {
+			data, warnings, err = analyzer.RegisterFileWithWarnings(ctx, req.FilePath, req.Label, engine.RegisterOptions{
+				PitchShiftsSemitones: req.PitchShifts,
+				IDPattern:            req.IDPattern,
+			})
+		}
 	case "list":
 		data, err = analyzer.ListSignatures()
 	case "remove":
-		if req.SignatureID == "" {
-			err = serrors.New(serrors.CodeInvalidInput, "remove requires signature_id")
-		} else {
+		hasID := req.SignatureID != ""
+		hasLabel := req.Label != ""
+		if hasID == hasLabel {
+			err = serrors.New(serrors.CodeInvalidRequest, "remove requires exactly one of signature_id or label")
+		} else if hasID {
 			err = analyzer.RemoveSignature(req.SignatureID)
 			if err == nil {
 				data = map[string]string{"removed_id": req.SignatureID}
 			}
+		} else {
+			var removed []string
+			removed, err = analyzer.RemoveByLabel(req.Label)
+			if err == nil {
+				data = map[string]any{"removed": removed}
+			}
 		}
+	case "version":
+		data = versionPayload()
+	case "ping":
+		data = map[string]bool{"pong": true}
 	default:
 		err = serrors.New(serrors.CodeInvalidRequest, fmt.Sprintf("unknown worker op: %s", req.Op))
 	}
 
 	if err != nil {
+		code := serrors.ExtractCode(err)
+		msg := err.Error()
+		if ctx.Err() != nil {
+			code = serrors.CodeShuttingDown
+			msg = serrors.New(serrors.CodeShuttingDown, "worker is shutting down").Error()
+		}
 		return workerResponse{
 			ID: req.ID,
 			OK: false,
 			Error: &cliErrorEntry{
-				Code:    serrors.ExtractCode(err),
-				Message: err.Error(),
+				Code:    code,
+				Message: msg,
 			},
 		}
 	}
 
 	return workerResponse{
-		ID:   req.ID,
-		OK:   true,
-		Data: data,
+		ID:       req.ID,
+		OK:       true,
+		Data:     data,
+		Warnings: warnings,
 	}
 }
 
@@ -626,8 +1037,22 @@ func parsePitchShifts(raw string) ([]float64, error) {
 	return shifts, nil
 }
 
-func writeJSON(w io.Writer, v any) {
+func versionPayload() map[string]string {
+	return map[string]string{
+		"version":    version,
+		"commit":     commit,
+		"built_at":   builtAt,
+		"go_version": runtime.Version(),
+		"os":         runtime.GOOS,
+		"arch":       runtime.GOARCH,
+	}
+}
+
+func writeJSON(w io.Writer, v any, pretty bool) {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
+	if pretty {
+		enc.SetIndent("", "  ")
+	}
 	_ = enc.Encode(v)
 }

@@ -18,10 +18,16 @@ type Config struct {
 	MaxConcurrency    int
 	MaxAnalyzeSeconds float64
 	ProcessTimeout    time.Duration
+	LockTimeout       time.Duration
+	ShutdownTimeout   time.Duration
 	MaxInputBytes     int64
 	MinOverlapFrames  int
 	SilenceFloorDB    float64
 	TopK              int
+	IDPattern         string
+	DupThreshold      float64
+	Pretty            bool
+	prettyErr         error
 }
 
 // Default returns a Config populated from environment variables and default values.
@@ -38,11 +44,17 @@ func Default() Config {
 		MaxConcurrency:    envIntOrDefault("SONIK_MAX_CONCURRENCY", workers),
 		MaxAnalyzeSeconds: envFloatOrDefault("SONIK_MAX_ANALYZE_SECONDS", 60),
 		ProcessTimeout:    time.Duration(envIntOrDefault("SONIK_PROCESS_TIMEOUT_MS", 15000)) * time.Millisecond,
+		LockTimeout:       time.Duration(envIntOrDefault("SONIK_LOCK_TIMEOUT_MS", 5000)) * time.Millisecond,
+		ShutdownTimeout:   time.Duration(envIntOrDefault("SONIK_SHUTDOWN_TIMEOUT_MS", 10000)) * time.Millisecond,
 		MaxInputBytes:     envInt64OrDefault("SONIK_MAX_INPUT_BYTES", 25*1024*1024),
 		MinOverlapFrames:  envIntOrDefault("SONIK_MIN_OVERLAP_FRAMES", 8),
 		SilenceFloorDB:    envFloatOrDefault("SONIK_SILENCE_FLOOR_DB", -50),
 		TopK:              envIntOrDefault("SONIK_TOP_K", 5),
+		IDPattern:         envOrDefault("SONIK_ID_PATTERN", "{rand}"),
+		DupThreshold:      envFloatOrDefault("SONIK_DUP_THRESHOLD", 0.85),
 	}
+
+	cfg.Pretty, cfg.prettyErr = envBoolOrDefault("SONIK_PRETTY", false)
 
 	return cfg
 }
@@ -67,6 +79,12 @@ func (c Config) Validate() error {
 	if c.ProcessTimeout < 0 {
 		return fmt.Errorf("process_timeout must be >= 0")
 	}
+	if c.LockTimeout < 0 {
+		return fmt.Errorf("lock_timeout must be >= 0")
+	}
+	if c.ShutdownTimeout < 0 {
+		return fmt.Errorf("shutdown_timeout must be >= 0")
+	}
 	if c.MaxInputBytes < 0 {
 		return fmt.Errorf("max_input_bytes must be >= 0")
 	}
@@ -75,6 +93,12 @@ func (c Config) Validate() error {
 	}
 	if c.TopK < 1 {
 		return fmt.Errorf("top_k must be >= 1")
+	}
+	if c.DupThreshold < 0 || c.DupThreshold > 1 {
+		return fmt.Errorf("dup_threshold must be between 0 and 1")
+	}
+	if c.prettyErr != nil {
+		return fmt.Errorf("invalid SONIK_PRETTY: %w", c.prettyErr)
 	}
 	return nil
 }
@@ -120,4 +144,16 @@ func envFloatOrDefault(key string, fallback float64) float64 {
 		return fallback
 	}
 	return parsed
+}
+
+func envBoolOrDefault(key string, fallback bool) (bool, error) {
+	val := os.Getenv(key)
+	if val == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.ParseBool(val)
+	if err != nil {
+		return fallback, err
+	}
+	return parsed, nil
 }

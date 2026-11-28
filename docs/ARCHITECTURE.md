@@ -35,7 +35,11 @@ internal/errors/errors.go    Typed error catalog
 internal/audio/extractor.go  Single-pass ffmpeg PCM decode and fpcalc stdin pipe
 internal/audio/acoustics.go  Linear PCM s16le acoustic signal computation
 internal/fingerprint/        Sliding-window Hamming similarity matcher
-internal/store/store.go      sync.RWMutex in-memory cache with atomic persistence
+internal/store/backend.go      Store Backend interface
+internal/store/json_backend.go JSON backend with schema v2, file lock, and atomic persistence
+internal/store/lock_unix.go    Unix flock implementation (//go:build unix)
+internal/store/lock_windows.go Windows LockFileEx implementation (//go:build windows)
+internal/store/store.go        sync.RWMutex in-memory cache with auto-reload delegating to Backend
 internal/engine/analyzer.go  Register, Analyze, List, and Remove orchestration
 ```
 
@@ -80,26 +84,32 @@ For each non-zero shift in semitones, `ffmpeg` decodes the input with the audio 
 
 The store is a JSON file (`--store`, default `sonik-signatures.json`) that holds signatures. Each signature has the fields documented in [`register` Entry Fields](../README.md#register-entry-fields).
 
-The top-level JSON object contains three fields: `version` (`int`, currently 1), `updated_at` (UTC RFC 3339 timestamp), and `signatures` (array of signature objects). Because each `Store` instance caches signatures in memory and overwrites the file via `os.Rename`, sharing one store file across multiple concurrent `sonik` processes is not supported; run a single `sonik worker` process per store file when concurrent writes occur.
+The top-level JSON object (schema version 2) contains two fields: `version` (`int`, currently 2) and `signatures` (array of signature objects). Legacy version 1 files (with or without `updated_at`) are still loaded and automatically upgraded to version 2 on the next write; files with `version` greater than 2 fail with `ERR_STORE_IO`.
+
+Writes (`register`, `remove`) acquire an exclusive non-blocking lock on `<store>.lock` (`syscall.Flock` on Unix, `LockFileEx` on Windows) bounded by `--lock-timeout-ms`, read the current file from disk, apply the mutation, write a temporary file, and atomically swap via `os.Rename` before releasing the lock. Readers never take the file lock; before every operation, `Store` calls `Changed` (`os.Stat` comparing `ModTime`, size, and `os.SameFile`) and reloads the cache automatically when another process updated the file.
 
 ## Worker Protocol (`sonik worker`)
 
-Line-delimited JSON over `stdin` and `stdout`. Each incoming line on `stdin` is dispatched in a goroutine bounded by the `--concurrency` semaphore, with `stdout` writes serialized via a mutex.
+Line-delimited JSON over `stdin` and `stdout` read via `bufio.Reader` with a line limit of `--max-bytes * 4/3 + 4096` bytes when `--max-bytes` is greater than 0 (unlimited when 0). Each incoming line on `stdin` is dispatched in a goroutine bounded by the `--concurrency` semaphore, with `stdout` writes serialized via a mutex and flushed before exit.
+
+On `stdin` EOF, the worker drains every already-read request without applying `--shutdown-timeout-ms` and exits 0. On the first `SIGINT` or `SIGTERM`, `stopReading` stops new reads immediately while running requests continue up to `--shutdown-timeout-ms`; a second `SIGINT` or `SIGTERM` triggers `hardCancel` immediately. Queued requests and requests exceeding `--shutdown-timeout-ms` receive `ERR_SHUTTING_DOWN` and exit code 1. On Unix, subprocesses run in their own process group (`Setpgid: true`) so `hardCancel` terminates the entire process group; on Windows, only the direct child process (`ffmpeg` or `fpcalc`) is terminated on cancellation, not any grandchild processes.
 
 ### Supported Operations
 
 | `op` | Required Fields | Optional Fields |
 | :--- | :--- | :--- |
 | `analyze` | `file_path` or `audio_base64` | `id`, `top_k` |
-| `register` | `file_path`, `label` | `id`, `pitch_shifts` (`[]float64`) |
+| `register` | `label` and one of `file_path` or `audio_base64` | `id`, `id_pattern`, `pitch_shifts` (`[]float64`) |
 | `list` | — | `id` |
-| `remove` | `signature_id` | `id` |
+| `remove` | `signature_id` or `label` | `id` |
+| `version` | — | `id` |
+| `ping` | — | `id` |
 
 `id` is optional. When present, it is copied unchanged into the response. Because requests run concurrently, responses can arrive in a different order than the requests. Always send a unique `id` when more than one request can be in flight, otherwise responses cannot be matched.
 
 Each response is one JSON object on one line. A malformed line or an unknown `op` produces an `ERR_INVALID_REQUEST` error response. See [Error Codes](ERROR_CODES.md).
 
-`audio_base64` carries the raw bytes of an audio file encoded as Base64, as an alternative to `file_path`.
+`audio_base64` carries the raw bytes of an audio file encoded as standard Base64 with padding (`base64.StdEncoding`, `=` padding when needed), as an alternative to `file_path`. URL-safe or unpadded Base64 is rejected with `ERR_INVALID_INPUT`.
 
 ### Request and Response Examples
 

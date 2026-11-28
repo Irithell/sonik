@@ -42,15 +42,18 @@ In CLI mode an error makes the process exit with a non-zero status. In worker mo
 | :--- | :--- | :--- | :--- |
 | `ERR_INVALID_CONFIG` | Configuration | Configuration validation failed | Compare the values passed through flags and `SONIK_*` environment variables with the Configuration table in the [README](../README.md#configuration). |
 | `ERR_INVALID_INPUT` | Input | Missing, empty, unreadable, or oversized input | Confirm the file exists, is readable, is not empty, and is not larger than `--max-bytes` (default 26214400 bytes). |
-| `ERR_INVALID_REQUEST` | Input | Malformed JSON or unknown subcommand or `op` | CLI: check the subcommand name. Worker: check that each line is valid JSON and that `op` is `analyze`, `register`, `list`, or `remove`. |
+| `ERR_INVALID_REQUEST` | Input | Malformed JSON or unknown subcommand or `op` | CLI: check the subcommand name. Worker: check that each line is valid JSON and that `op` is `analyze`, `register`, `list`, `remove`, `version`, or `ping`. |
 | `ERR_NO_AUDIO_STREAM` | Input | Input contains no decodable audio stream | Confirm the file contains an audio track. |
 | `ERR_EXTRACTION_FAILED` | Processing | `ffmpeg` exited with a non-zero status | Run `ffmpeg` on the same file to read its error output. |
 | `ERR_FINGERPRINT_FAILED` | Processing | `fpcalc` failed for a reason other than a short input | Run `fpcalc` on the same audio to read its error output. A short input that produces `Empty fingerprint` is not an error (see [Notes on Short Audio](#notes-on-short-audio)). |
 | `ERR_FINGERPRINT_TOO_SHORT` | Processing | During `register`, the extracted frames are fewer than `--min-overlap` | Use a longer reference, or lower `--min-overlap` (lower values increase accidental matches on short clips). |
 | `ERR_PROCESS_TIMEOUT` | Processing | A subprocess exceeded `--timeout-ms` | Raise `--timeout-ms` (0 disables the limit) or lower `--max-seconds`. |
+| `ERR_SHUTTING_DOWN` | Processing | The worker received `SIGINT` or `SIGTERM` before the request started or before it finished within `--shutdown-timeout-ms` | Resend the request to a running worker. |
 | `ERR_DEPENDENCY_MISSING` | Environment | The `ffmpeg` or `fpcalc` binary was not found | Install the tool, or set `--ffmpeg` / `SONIK_FFMPEG_PATH` and `--fpcalc` / `SONIK_FPCALC_PATH`. See [Install](../README.md#install). |
 | `ERR_STORE_IO` | Storage | Store file read, marshal, or atomic rename failed | Check that the directory of the `--store` path is writable and has free space, and that the store file is valid JSON. |
+| `ERR_STORE_LOCKED` | Storage | The store lock was not acquired within `--lock-timeout-ms` | Check for another `sonik` process holding the store; raise `--lock-timeout-ms`. |
 | `ERR_SIGNATURE_NOT_FOUND` | Storage | Signature ID is not present in the store | Get valid ids with `sonik list`. `remove` takes a signature `id`, not a label. |
+| `ERR_ID_CONFLICT` | Storage | Expanded signature ID already exists in the store or collides across variants in one `register` call | Add `{variant}` or `{rand}` to `--id-pattern`, or remove the conflicting signature first. |
 
 ## Notes on Short Audio
 

@@ -1,0 +1,1315 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Irithell/sonik/internal/audio"
+	"github.com/Irithell/sonik/internal/config"
+	"github.com/Irithell/sonik/internal/engine"
+	serrors "github.com/Irithell/sonik/internal/errors"
+)
+
+type workerFakeExtractor struct{}
+
+func (w *workerFakeExtractor) ExtractFromFile(_ context.Context, _ string) (audio.Features, error) {
+	return audio.Features{
+		Fingerprint: []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
+	}, nil
+}
+
+func (w *workerFakeExtractor) ExtractFromBytes(_ context.Context, _ []byte) (audio.Features, error) {
+	return audio.Features{
+		Fingerprint: []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
+	}, nil
+}
+
+func (w *workerFakeExtractor) ExtractPitchShiftedFromFile(_ context.Context, _ string, _ float64) ([]uint32, error) {
+	return []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, nil
+}
+
+func (w *workerFakeExtractor) ExtractPitchShiftedFromBytes(_ context.Context, _ []byte, semitones float64) ([]uint32, error) {
+	return []uint32{uint32(int(semitones) + 10), 2, 3, 4, 5, 6, 7, 8, 9, 10}, nil
+}
+
+func TestWorkerLoop_ProtocolAndConcurrency(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "worker.json")
+
+	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	input := strings.Join([]string{
+		`{"id":"1","op":"list"}`,
+		`{not-valid-json`,
+		`{"id":"2","op":"unknown_op"}`,
+		`{"id":"3","op":"analyze","file_path":"a.ogg"}`,
+		`{"id":"4","op":"list"}`,
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	exitCode, err := runWorkerLoop(context.Background(), nil, nil, strings.NewReader(input), &out, analyzer, workerLoopOptions{
+		maxConcurrency:  4,
+		maxInputBytes:   cfg.MaxInputBytes,
+		shutdownTimeout: cfg.ShutdownTimeout,
+	})
+	if err != nil || exitCode != 0 {
+		t.Fatalf("runWorkerLoop failed: exitCode=%d err=%v", exitCode, err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 5 {
+		t.Fatalf("expected 5 response lines, got %d:\n%s", len(lines), out.String())
+	}
+
+	byID := make(map[string]workerResponse)
+	invalidJSONCount := 0
+
+	for _, line := range lines {
+		var resp workerResponse
+		if unmarshalErr := json.Unmarshal([]byte(line), &resp); unmarshalErr != nil {
+			t.Fatalf("invalid JSON response line %q: %v", line, unmarshalErr)
+		}
+		if resp.ID == "" {
+			invalidJSONCount++
+			if resp.OK || resp.Error == nil || resp.Error.Code != serrors.CodeInvalidRequest {
+				t.Fatalf("expected ERR_INVALID_REQUEST for malformed line, got %+v", resp)
+			}
+			continue
+		}
+		byID[resp.ID] = resp
+	}
+
+	if invalidJSONCount != 1 {
+		t.Fatalf("expected 1 malformed JSON error response, got %d", invalidJSONCount)
+	}
+	if !byID["1"].OK || !byID["3"].OK || !byID["4"].OK {
+		t.Fatalf("expected requests 1, 3, 4 to succeed, got %+v", byID)
+	}
+	if byID["2"].OK || byID["2"].Error == nil || byID["2"].Error.Code != serrors.CodeInvalidRequest {
+		t.Fatalf("expected ERR_INVALID_REQUEST for unknown op, got %+v", byID["2"])
+	}
+}
+
+func TestVersionPayload_Defaults(t *testing.T) {
+	info := versionPayload()
+	if info["version"] != "dev" || info["commit"] != "unknown" || info["built_at"] != "unknown" {
+		t.Fatalf("unexpected default build metadata: %+v", info)
+	}
+	if info["go_version"] == "" || info["os"] == "" || info["arch"] == "" {
+		t.Fatalf("expected runtime fields to be populated: %+v", info)
+	}
+}
+
+func TestWorkerLoop_VersionAndPing(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "worker-meta.json")
+
+	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	input := "{\"id\":\"v1\",\"op\":\"version\"}\n{\"id\":\"p1\",\"op\":\"ping\"}\n"
+	var out bytes.Buffer
+	exitCode, err := runWorkerLoop(context.Background(), nil, nil, strings.NewReader(input), &out, analyzer, workerLoopOptions{
+		maxConcurrency:  2,
+		maxInputBytes:   cfg.MaxInputBytes,
+		shutdownTimeout: cfg.ShutdownTimeout,
+	})
+	if err != nil || exitCode != 0 {
+		t.Fatalf("runWorkerLoop failed: exitCode=%d err=%v", exitCode, err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 response lines, got %d", len(lines))
+	}
+
+	got := make(map[string]map[string]any)
+	for _, line := range lines {
+		var raw map[string]any
+		if err := json.Unmarshal([]byte(line), &raw); err != nil {
+			t.Fatalf("invalid JSON %q: %v", line, err)
+		}
+		id, _ := raw["id"].(string)
+		got[id] = raw
+	}
+
+	if ok, _ := got["v1"]["ok"].(bool); !ok {
+		t.Fatalf("expected version op ok=true, got %+v", got["v1"])
+	}
+	vData, _ := got["v1"]["data"].(map[string]any)
+	if vData["version"] != "dev" || vData["commit"] != "unknown" || vData["built_at"] != "unknown" {
+		t.Fatalf("unexpected worker version payload: %+v", vData)
+	}
+
+	if ok, _ := got["p1"]["ok"].(bool); !ok {
+		t.Fatalf("expected ping op ok=true, got %+v", got["p1"])
+	}
+	pData, _ := got["p1"]["data"].(map[string]any)
+	if pong, _ := pData["pong"].(bool); !pong {
+		t.Fatalf("expected pong=true, got %+v", pData)
+	}
+}
+
+func TestBindCommonFlags_FlagsOverrideEnv(t *testing.T) {
+	cases := []struct {
+		name   string
+		envKey string
+		envVal string
+		args   []string
+		check  func(*testing.T, config.Config)
+	}{
+		{
+			name:   "store",
+			envKey: "SONIK_STORE_PATH",
+			envVal: "/env/store.json",
+			args:   []string{"--store", "/flag/store.json"},
+			check: func(t *testing.T, c config.Config) {
+				if c.StorePath != "/flag/store.json" {
+					t.Fatalf("expected /flag/store.json, got %s", c.StorePath)
+				}
+			},
+		},
+		{
+			name:   "ffmpeg",
+			envKey: "SONIK_FFMPEG_PATH",
+			envVal: "/env/ffmpeg",
+			args:   []string{"--ffmpeg", "/flag/ffmpeg"},
+			check: func(t *testing.T, c config.Config) {
+				if c.FFmpegPath != "/flag/ffmpeg" {
+					t.Fatalf("expected /flag/ffmpeg, got %s", c.FFmpegPath)
+				}
+			},
+		},
+		{
+			name:   "fpcalc",
+			envKey: "SONIK_FPCALC_PATH",
+			envVal: "/env/fpcalc",
+			args:   []string{"--fpcalc", "/flag/fpcalc"},
+			check: func(t *testing.T, c config.Config) {
+				if c.FpcalcPath != "/flag/fpcalc" {
+					t.Fatalf("expected /flag/fpcalc, got %s", c.FpcalcPath)
+				}
+			},
+		},
+		{
+			name:   "concurrency",
+			envKey: "SONIK_MAX_CONCURRENCY",
+			envVal: "2",
+			args:   []string{"--concurrency", "6"},
+			check: func(t *testing.T, c config.Config) {
+				if c.MaxConcurrency != 6 {
+					t.Fatalf("expected 6, got %d", c.MaxConcurrency)
+				}
+			},
+		},
+		{
+			name:   "max-seconds",
+			envKey: "SONIK_MAX_ANALYZE_SECONDS",
+			envVal: "15",
+			args:   []string{"--max-seconds", "45"},
+			check: func(t *testing.T, c config.Config) {
+				if c.MaxAnalyzeSeconds != 45 {
+					t.Fatalf("expected 45, got %v", c.MaxAnalyzeSeconds)
+				}
+			},
+		},
+		{
+			name:   "max-bytes",
+			envKey: "SONIK_MAX_INPUT_BYTES",
+			envVal: "1000",
+			args:   []string{"--max-bytes", "2000"},
+			check: func(t *testing.T, c config.Config) {
+				if c.MaxInputBytes != 2000 {
+					t.Fatalf("expected 2000, got %d", c.MaxInputBytes)
+				}
+			},
+		},
+		{
+			name:   "min-overlap",
+			envKey: "SONIK_MIN_OVERLAP_FRAMES",
+			envVal: "8",
+			args:   []string{"--min-overlap", "12"},
+			check: func(t *testing.T, c config.Config) {
+				if c.MinOverlapFrames != 12 {
+					t.Fatalf("expected 12, got %d", c.MinOverlapFrames)
+				}
+			},
+		},
+		{
+			name:   "silence-floor",
+			envKey: "SONIK_SILENCE_FLOOR_DB",
+			envVal: "-50",
+			args:   []string{"--silence-floor", "-40"},
+			check: func(t *testing.T, c config.Config) {
+				if c.SilenceFloorDB != -40 {
+					t.Fatalf("expected -40, got %v", c.SilenceFloorDB)
+				}
+			},
+		},
+		{
+			name:   "timeout-ms",
+			envKey: "SONIK_PROCESS_TIMEOUT_MS",
+			envVal: "5000",
+			args:   []string{"--timeout-ms", "9000"},
+			check: func(t *testing.T, c config.Config) {
+				if c.ProcessTimeout != 9000*time.Millisecond {
+					t.Fatalf("expected 9000ms, got %v", c.ProcessTimeout)
+				}
+			},
+		},
+		{
+			name:   "lock-timeout-ms",
+			envKey: "SONIK_LOCK_TIMEOUT_MS",
+			envVal: "5000",
+			args:   []string{"--lock-timeout-ms", "1500"},
+			check: func(t *testing.T, c config.Config) {
+				if c.LockTimeout != 1500*time.Millisecond {
+					t.Fatalf("expected 1500ms, got %v", c.LockTimeout)
+				}
+			},
+		},
+		{
+			name:   "shutdown-timeout-ms",
+			envKey: "SONIK_SHUTDOWN_TIMEOUT_MS",
+			envVal: "10000",
+			args:   []string{"--shutdown-timeout-ms", "2500"},
+			check: func(t *testing.T, c config.Config) {
+				if c.ShutdownTimeout != 2500*time.Millisecond {
+					t.Fatalf("expected 2500ms, got %v", c.ShutdownTimeout)
+				}
+			},
+		},
+		{
+			name:   "pretty-true-overrides-false",
+			envKey: "SONIK_PRETTY",
+			envVal: "false",
+			args:   []string{"--pretty"},
+			check: func(t *testing.T, c config.Config) {
+				if !c.Pretty {
+					t.Fatalf("expected Pretty=true, got false")
+				}
+			},
+		},
+		{
+			name:   "pretty-false-overrides-true",
+			envKey: "SONIK_PRETTY",
+			envVal: "true",
+			args:   []string{"--pretty=false"},
+			check: func(t *testing.T, c config.Config) {
+				if c.Pretty {
+					t.Fatalf("expected Pretty=false, got true")
+				}
+			},
+		},
+		{
+			name:   "id-pattern",
+			envKey: "SONIK_ID_PATTERN",
+			envVal: "{rand}",
+			args:   []string{"--id-pattern", "{label}-{variant}"},
+			check: func(t *testing.T, c config.Config) {
+				if c.IDPattern != "{label}-{variant}" {
+					t.Fatalf("expected {label}-{variant}, got %q", c.IDPattern)
+				}
+			},
+		},
+		{
+			name:   "dup-threshold",
+			envKey: "SONIK_DUP_THRESHOLD",
+			envVal: "0.85",
+			args:   []string{"--dup-threshold", "0.92"},
+			check: func(t *testing.T, c config.Config) {
+				if c.DupThreshold != 0.92 {
+					t.Fatalf("expected 0.92, got %v", c.DupThreshold)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(tc.envKey, tc.envVal)
+			cfg := config.Default()
+			fs := flag.NewFlagSet("test", flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			bindCommonFlags(fs, &cfg)
+			if err := fs.Parse(tc.args); err != nil {
+				t.Fatalf("flag parse failed: %v", err)
+			}
+			tc.check(t, cfg)
+		})
+	}
+}
+
+type blockingFakeExtractor struct {
+	req1Started chan struct{}
+	releaseReq1 chan struct{}
+	once        sync.Once
+}
+
+func (b *blockingFakeExtractor) ExtractFromFile(_ context.Context, filePath string) (audio.Features, error) {
+	if filePath == "block.ogg" {
+		b.once.Do(func() { close(b.req1Started) })
+		<-b.releaseReq1
+	} else if filePath == "fast.ogg" {
+		<-b.req1Started
+	}
+	return audio.Features{
+		Fingerprint: []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
+	}, nil
+}
+
+func (b *blockingFakeExtractor) ExtractFromBytes(_ context.Context, _ []byte) (audio.Features, error) {
+	return audio.Features{}, nil
+}
+
+func (b *blockingFakeExtractor) ExtractPitchShiftedFromFile(_ context.Context, _ string, _ float64) ([]uint32, error) {
+	return nil, nil
+}
+
+func (b *blockingFakeExtractor) ExtractPitchShiftedFromBytes(_ context.Context, _ []byte, _ float64) ([]uint32, error) {
+	return nil, nil
+}
+
+type releaseOnIDWriter struct {
+	buf     bytes.Buffer
+	trigger []byte
+	once    sync.Once
+	release chan struct{}
+}
+
+func (w *releaseOnIDWriter) Write(p []byte) (int, error) {
+	n, err := w.buf.Write(p)
+	if bytes.Contains(p, w.trigger) {
+		w.once.Do(func() { close(w.release) })
+	}
+	return n, err
+}
+
+func TestWorkerLoop_OutOfOrderResponsesMatchedByID(t *testing.T) {
+	cfg := config.Default()
+	cfg.MaxConcurrency = 2
+	cfg.StorePath = filepath.Join(t.TempDir(), "ooo.json")
+
+	releaseReq1 := make(chan struct{})
+	fake := &blockingFakeExtractor{
+		req1Started: make(chan struct{}),
+		releaseReq1: releaseReq1,
+	}
+	analyzer, err := engine.NewWithExtractor(cfg, fake, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	input := "{\"id\":\"1\",\"op\":\"analyze\",\"file_path\":\"block.ogg\"}\n{\"id\":\"2\",\"op\":\"analyze\",\"file_path\":\"fast.ogg\"}\n"
+	out := &releaseOnIDWriter{
+		trigger: []byte(`"id":"2"`),
+		release: releaseReq1,
+	}
+	exitCode, err := runWorkerLoop(context.Background(), nil, nil, strings.NewReader(input), out, analyzer, workerLoopOptions{
+		maxConcurrency:  2,
+		maxInputBytes:   cfg.MaxInputBytes,
+		shutdownTimeout: cfg.ShutdownTimeout,
+	})
+	if err != nil || exitCode != 0 {
+		t.Fatalf("runWorkerLoop failed: exitCode=%d err=%v", exitCode, err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.buf.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 response lines, got %d", len(lines))
+	}
+
+	var ids []string
+	for _, line := range lines {
+		var resp workerResponse
+		if err := json.Unmarshal([]byte(line), &resp); err != nil {
+			t.Fatalf("invalid JSON %q: %v", line, err)
+		}
+		if !resp.OK {
+			t.Fatalf("expected ok=true for id=%s, got %+v", resp.ID, resp.Error)
+		}
+		ids = append(ids, resp.ID)
+	}
+
+	if ids[0] != "2" || ids[1] != "1" {
+		t.Fatalf("expected out-of-order IDs [2 1], got %v", ids)
+	}
+}
+
+func TestWorkerLoop_LargeBase64AndLineLimit(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "largeline.json")
+
+	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	// 1 MB raw payload encoded to base64 (~1.33 MB JSON line) succeeds with 2 MB maxBytes.
+	oneMB := make([]byte, 1024*1024)
+	b64 := base64.StdEncoding.EncodeToString(oneMB)
+	largeReq := fmt.Sprintf(`{"id":"big","op":"analyze","audio_base64":"%s"}`+"\n", b64)
+
+	var out1 bytes.Buffer
+	exitCode, err := runWorkerLoop(context.Background(), nil, nil, strings.NewReader(largeReq), &out1, analyzer, workerLoopOptions{
+		maxConcurrency:  2,
+		maxInputBytes:   2 * 1024 * 1024,
+		shutdownTimeout: time.Second,
+	})
+	if err != nil || exitCode != 0 {
+		t.Fatalf("1MB base64 worker run failed: exitCode=%d err=%v", exitCode, err)
+	}
+	var resp1 workerResponse
+	if err := json.Unmarshal(bytes.TrimSpace(out1.Bytes()), &resp1); err != nil || !resp1.OK || resp1.ID != "big" {
+		t.Fatalf("expected big request ok=true, got %+v (err=%v)", resp1, err)
+	}
+
+	// Oversized line returns ERR_INVALID_INPUT and loop continues for subsequent requests.
+	oversized := strings.Repeat("a", 8000)
+	input2 := fmt.Sprintf(`{"id":"too-big","op":"analyze","audio_base64":"%s"}`+"\n"+`{"id":"after","op":"ping"}`+"\n", oversized)
+	var out2 bytes.Buffer
+	exitCode2, err := runWorkerLoop(context.Background(), nil, nil, strings.NewReader(input2), &out2, analyzer, workerLoopOptions{
+		maxConcurrency:  2,
+		maxInputBytes:   1024,
+		shutdownTimeout: time.Second,
+	})
+	if err != nil || exitCode2 != 0 {
+		t.Fatalf("oversized line run failed: exitCode=%d err=%v", exitCode2, err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out2.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d:\n%s", len(lines), out2.String())
+	}
+	var rErr, rPing workerResponse
+	_ = json.Unmarshal([]byte(lines[0]), &rErr)
+	_ = json.Unmarshal([]byte(lines[1]), &rPing)
+	if rErr.OK || rErr.Error == nil || rErr.Error.Code != serrors.CodeInvalidInput {
+		t.Fatalf("expected ERR_INVALID_INPUT for oversized line, got %+v", rErr)
+	}
+	if !rPing.OK || rPing.ID != "after" {
+		t.Fatalf("expected subsequent ping to succeed, got %+v", rPing)
+	}
+}
+
+type controllableExtractor struct {
+	started chan string
+	release chan struct{}
+	forever bool
+}
+
+func (c *controllableExtractor) ExtractFromFile(ctx context.Context, filePath string) (audio.Features, error) {
+	if c.started != nil {
+		select {
+		case c.started <- filePath:
+		default:
+		}
+	}
+	if c.forever {
+		<-ctx.Done()
+		return audio.Features{}, ctx.Err()
+	}
+	if c.release != nil {
+		select {
+		case <-c.release:
+		case <-ctx.Done():
+			return audio.Features{}, ctx.Err()
+		}
+	}
+	return audio.Features{
+		Fingerprint: []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
+	}, nil
+}
+
+func (c *controllableExtractor) ExtractFromBytes(_ context.Context, _ []byte) (audio.Features, error) {
+	return audio.Features{}, nil
+}
+
+func (c *controllableExtractor) ExtractPitchShiftedFromFile(_ context.Context, _ string, _ float64) ([]uint32, error) {
+	return nil, nil
+}
+
+func (c *controllableExtractor) ExtractPitchShiftedFromBytes(_ context.Context, _ []byte, _ float64) ([]uint32, error) {
+	return nil, nil
+}
+
+func TestWorkerLoop_EOFDrainsInFlightAndQueued(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "eof.json")
+
+	started := make(chan string, 2)
+	release := make(chan struct{})
+	analyzer, err := engine.NewWithExtractor(cfg, &controllableExtractor{started: started, release: release}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	input := "{\"id\":\"1\",\"op\":\"analyze\",\"file_path\":\"a.ogg\"}\n{\"id\":\"2\",\"op\":\"analyze\",\"file_path\":\"b.ogg\"}\n"
+	var out bytes.Buffer
+
+	done := make(chan int, 1)
+	go func() {
+		code, runErr := runWorkerLoop(context.Background(), nil, nil, strings.NewReader(input), &out, analyzer, workerLoopOptions{
+			maxConcurrency:  1,
+			maxInputBytes:   cfg.MaxInputBytes,
+			shutdownTimeout: 10 * time.Millisecond,
+		})
+		if runErr != nil {
+			t.Errorf("runWorkerLoop error: %v", runErr)
+		}
+		done <- code
+	}()
+
+	<-started
+	close(release)
+	code := <-done
+	if code != 0 {
+		t.Fatalf("expected exit code 0 on EOF drain, got %d", code)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 responses, got %d", len(lines))
+	}
+	for _, line := range lines {
+		var resp workerResponse
+		if err := json.Unmarshal([]byte(line), &resp); err != nil || !resp.OK {
+			t.Fatalf("expected valid ok=true response, got %q (err=%v)", line, err)
+		}
+	}
+}
+
+func TestWorkerLoop_StopReadingCancelsQueuedFinishesInFlight(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "signal.json")
+
+	started := make(chan string, 4)
+	release := make(chan struct{})
+	analyzer, err := engine.NewWithExtractor(cfg, &controllableExtractor{started: started, release: release}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	pr, pw := io.Pipe()
+	stopReading, cancelRead := context.WithCancel(context.Background())
+	var out bytes.Buffer
+
+	var mu sync.Mutex
+	recorded := make(map[string]int)
+
+	done := make(chan int, 1)
+	go func() {
+		code, _ := runWorkerLoop(stopReading, nil, nil, pr, &out, analyzer, workerLoopOptions{
+			maxConcurrency:  1,
+			maxInputBytes:   cfg.MaxInputBytes,
+			shutdownTimeout: time.Second,
+			onLineRead: func(id string) {
+				mu.Lock()
+				recorded[id]++
+				mu.Unlock()
+			},
+		})
+		done <- code
+	}()
+
+	_, _ = io.WriteString(pw, "{\"id\":\"1\",\"op\":\"analyze\",\"file_path\":\"a.ogg\"}\n")
+	<-started
+	_, _ = io.WriteString(pw, "{\"id\":\"2\",\"op\":\"analyze\",\"file_path\":\"b.ogg\"}\n")
+	// Sending a third line through the unbuffered linesCh ensures request 2 was read and dispatched.
+	_, _ = io.WriteString(pw, "{\"id\":\"3\",\"op\":\"analyze\",\"file_path\":\"c.ogg\"}\n")
+
+	cancelRead()
+	// Allow queued goroutines to observe stopReading.Done() before releasing in-flight request 1.
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	_ = pw.Close()
+
+	code := <-done
+	if code != 1 {
+		t.Fatalf("expected exit code 1 when queued request gets ERR_SHUTTING_DOWN, got %d; out:\n%s", code, out.String())
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	byID := make(map[string]workerResponse)
+	for _, line := range lines {
+		var resp workerResponse
+		if err := json.Unmarshal([]byte(line), &resp); err != nil {
+			t.Fatalf("invalid JSON %q: %v", line, err)
+		}
+		if _, dup := byID[resp.ID]; dup {
+			t.Fatalf("duplicate response for id %q", resp.ID)
+		}
+		byID[resp.ID] = resp
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(byID) != len(recorded) {
+		t.Fatalf("response count %d != recorded accepted count %d (recorded=%v, out=%s)", len(byID), len(recorded), recorded, out.String())
+	}
+	for id, count := range recorded {
+		if count != 1 {
+			t.Fatalf("expected id %q recorded once, got %d", id, count)
+		}
+		resp, ok := byID[id]
+		if !ok {
+			t.Fatalf("missing response for accepted id %q", id)
+		}
+		if id == "1" {
+			if !resp.OK {
+				t.Fatalf("expected in-flight request 1 to finish ok=true, got %+v", resp)
+			}
+		} else {
+			if resp.OK || resp.Error == nil || resp.Error.Code != serrors.CodeShuttingDown {
+				t.Fatalf("expected queued request %q to receive ERR_SHUTTING_DOWN, got %+v", id, resp)
+			}
+		}
+	}
+}
+
+func TestWorkerLoop_ShutdownTimeoutCancelsInFlight(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "timeout.json")
+
+	started := make(chan string, 1)
+	analyzer, err := engine.NewWithExtractor(cfg, &controllableExtractor{started: started, forever: true}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	pr, pw := io.Pipe()
+	stopReading, cancelRead := context.WithCancel(context.Background())
+	var out bytes.Buffer
+
+	var mu sync.Mutex
+	recorded := make(map[string]int)
+
+	done := make(chan int, 1)
+	go func() {
+		code, _ := runWorkerLoop(stopReading, nil, nil, pr, &out, analyzer, workerLoopOptions{
+			maxConcurrency:  1,
+			maxInputBytes:   cfg.MaxInputBytes,
+			shutdownTimeout: 50 * time.Millisecond,
+			onLineRead: func(id string) {
+				mu.Lock()
+				recorded[id]++
+				mu.Unlock()
+			},
+		})
+		done <- code
+	}()
+
+	_, _ = io.WriteString(pw, "{\"id\":\"stuck\",\"op\":\"analyze\",\"file_path\":\"a.ogg\"}\n")
+	<-started
+	cancelRead()
+	_ = pw.Close()
+
+	code := <-done
+	if code != 1 {
+		t.Fatalf("expected exit code 1 on shutdown timeout, got %d", code)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	byID := make(map[string]workerResponse)
+	for _, line := range lines {
+		var resp workerResponse
+		if err := json.Unmarshal([]byte(line), &resp); err != nil {
+			t.Fatalf("invalid JSON %q: %v", line, err)
+		}
+		if _, dup := byID[resp.ID]; dup {
+			t.Fatalf("duplicate response for id %q", resp.ID)
+		}
+		byID[resp.ID] = resp
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(byID) != len(recorded) || len(byID) != 1 {
+		t.Fatalf("expected 1 response matching recorded accepted count, got responses=%d recorded=%v", len(byID), recorded)
+	}
+	resp, ok := byID["stuck"]
+	if !ok || resp.OK || resp.Error == nil || resp.Error.Code != serrors.CodeShuttingDown {
+		t.Fatalf("expected ERR_SHUTTING_DOWN for timed-out in-flight request, got %+v", resp)
+	}
+}
+
+func TestWorker_SIGTERMIntegration(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGTERM integration test requires Unix")
+	}
+
+	storePath := filepath.Join(t.TempDir(), "sigterm.json")
+	cmd := exec.Command(os.Args[0], "-test.run=TestWorkerHelperProcess")
+	cmd.Env = append(os.Environ(),
+		"SONIK_WORKER_HELPER=1",
+		"SONIK_HELPER_STORE="+storePath,
+	)
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("StdinPipe failed: %v", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("StdoutPipe failed: %v", err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+
+	if _, err := io.WriteString(stdin, "{\"id\":\"alive\",\"op\":\"ping\"}\n"); err != nil {
+		t.Fatalf("write ping failed: %v", err)
+	}
+
+	reader := bufio.NewReader(stdout)
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatalf("read ping response failed: %v", err)
+	}
+	var resp workerResponse
+	if err := json.Unmarshal([]byte(line), &resp); err != nil || !resp.OK || resp.ID != "alive" {
+		t.Fatalf("unexpected ping response: %q (err=%v)", line, err)
+	}
+
+	// Send SIGTERM while stdin stays open; worker must stop reading and exit 0.
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("Signal SIGTERM failed: %v", err)
+	}
+
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("expected clean exit 0 after SIGTERM with no failed requests, got %v", err)
+	}
+	_ = stdin.Close()
+}
+
+func TestWorkerHelperProcess(t *testing.T) {
+	if os.Getenv("SONIK_WORKER_HELPER") != "1" {
+		return
+	}
+
+	args := []string{"sonik", "worker", "--store", os.Getenv("SONIK_HELPER_STORE")}
+	if ff := os.Getenv("SONIK_HELPER_FFMPEG"); ff != "" {
+		args = append(args, "--ffmpeg", ff)
+	}
+	if st := os.Getenv("SONIK_HELPER_SHUTDOWN_MS"); st != "" {
+		args = append(args, "--shutdown-timeout-ms", st)
+	}
+	os.Args = args
+	main()
+	os.Exit(0)
+}
+
+type streaming100MBThenPingReader struct {
+	sentBytes int64
+	limit     int64
+	phase     int
+	pingBytes []byte
+	pingPos   int
+}
+
+func (s *streaming100MBThenPingReader) Read(p []byte) (int, error) {
+	switch s.phase {
+	case 0:
+		if s.sentBytes >= s.limit {
+			p[0] = '\n'
+			s.phase = 1
+			return 1, nil
+		}
+		n := len(p)
+		if int64(n) > s.limit-s.sentBytes {
+			n = int(s.limit - s.sentBytes)
+		}
+		for i := 0; i < n; i++ {
+			p[i] = 'x'
+		}
+		s.sentBytes += int64(n)
+		return n, nil
+	case 1:
+		if s.pingPos >= len(s.pingBytes) {
+			return 0, io.EOF
+		}
+		n := copy(p, s.pingBytes[s.pingPos:])
+		s.pingPos += n
+		return n, nil
+	default:
+		return 0, io.EOF
+	}
+}
+
+func TestWorkerLoop_Oversized100MBLineDoesNotAllocate(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "stream100mb.json")
+	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	reader := &streaming100MBThenPingReader{
+		limit:     100 * 1024 * 1024,
+		pingBytes: []byte(`{"id":"ping-ok","op":"ping"}` + "\n"),
+	}
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+
+	var out bytes.Buffer
+	exitCode, err := runWorkerLoop(context.Background(), nil, nil, reader, &out, analyzer, workerLoopOptions{
+		maxConcurrency:  2,
+		maxInputBytes:   1048576,
+		shutdownTimeout: time.Second,
+	})
+	if err != nil || exitCode != 0 {
+		t.Fatalf("runWorkerLoop failed: exitCode=%d err=%v", exitCode, err)
+	}
+
+	runtime.ReadMemStats(&after)
+	totalDelta := after.TotalAlloc - before.TotalAlloc
+	if totalDelta >= 20*1024*1024 {
+		t.Fatalf("unexpected total allocation on 100MB line: delta=%d bytes", totalDelta)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d:\n%s", len(lines), out.String())
+	}
+	var r1, r2 workerResponse
+	_ = json.Unmarshal([]byte(lines[0]), &r1)
+	_ = json.Unmarshal([]byte(lines[1]), &r2)
+	if r1.OK || r1.Error == nil || r1.Error.Code != serrors.CodeInvalidInput {
+		t.Fatalf("expected ERR_INVALID_INPUT for 100MB line, got %+v", r1)
+	}
+	if !r2.OK || r2.ID != "ping-ok" {
+		t.Fatalf("expected ping-ok to succeed after 100MB line, got %+v", r2)
+	}
+}
+
+func TestRegisterCLI_StdinSingleAndMultipleVariants(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "cli-stdin.json")
+	cfg.MaxInputBytes = 1024
+
+	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	// Single variant from stdin.
+	var out1 bytes.Buffer
+	if err := executeRegisterCLI(context.Background(), cfg, analyzer, strings.NewReader("audio-bytes"), &out1, "lbl1", "0", "-"); err != nil {
+		t.Fatalf("single stdin register failed: %v", err)
+	}
+
+	// 3 variants from a single stdin read.
+	var out3 bytes.Buffer
+	if err := executeRegisterCLI(context.Background(), cfg, analyzer, strings.NewReader("audio-bytes"), &out3, "lbl3", "-2,0,2", "-"); err != nil {
+		t.Fatalf("3-variant stdin register failed: %v", err)
+	}
+	var resp3 struct {
+		OK   bool `json:"ok"`
+		Data []struct {
+			Variant string `json:"variant"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out3.Bytes(), &resp3); err != nil || !resp3.OK || len(resp3.Data) != 3 {
+		t.Fatalf("expected 3 variants, got %s (err=%v)", out3.String(), err)
+	}
+
+	// Empty stdin -> ERR_INVALID_INPUT with "input audio is empty".
+	var outEmpty bytes.Buffer
+	emptyErr := executeRegisterCLI(context.Background(), cfg, analyzer, strings.NewReader(""), &outEmpty, "lbl", "0", "-")
+	if serrors.ExtractCode(emptyErr) != serrors.CodeInvalidInput || !strings.Contains(emptyErr.Error(), "input audio is empty") {
+		t.Fatalf("expected ERR_INVALID_INPUT 'input audio is empty', got %v", emptyErr)
+	}
+
+	// Oversized stdin -> ERR_INVALID_INPUT.
+	var outBig bytes.Buffer
+	bigErr := executeRegisterCLI(context.Background(), cfg, analyzer, strings.NewReader(strings.Repeat("x", 2048)), &outBig, "lbl", "0", "-")
+	if serrors.ExtractCode(bigErr) != serrors.CodeInvalidInput {
+		t.Fatalf("expected ERR_INVALID_INPUT for oversized stdin, got %v", bigErr)
+	}
+}
+
+func TestWorkerLoop_RegisterAudioBase64(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "worker-reg-b64.json")
+	cfg.MaxInputBytes = 128
+
+	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	validB64 := base64.StdEncoding.EncodeToString([]byte("valid-audio"))
+	oversizedB64 := base64.StdEncoding.EncodeToString(make([]byte, 200))
+
+	input := strings.Join([]string{
+		fmt.Sprintf(`{"id":"ok","op":"register","label":"b64-lbl","audio_base64":%q,"pitch_shifts":[-2,0,2]}`, validB64),
+		fmt.Sprintf(`{"id":"both","op":"register","label":"x","file_path":"a.ogg","audio_base64":%q}`, validB64),
+		`{"id":"neither","op":"register","label":"x"}`,
+		`{"id":"badb64","op":"register","label":"x","audio_base64":"!!!not-base64!!!"}`,
+		fmt.Sprintf(`{"id":"toobig","op":"register","label":"x","audio_base64":%q}`, oversizedB64),
+		`{"id":"empty","op":"register","label":"x","audio_base64":""}`,
+		`{"id":"analyze-reg","op":"analyze","file_path":"a.ogg"}`,
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	exitCode, err := runWorkerLoop(context.Background(), nil, nil, strings.NewReader(input), &out, analyzer, workerLoopOptions{
+		maxConcurrency:  4,
+		maxInputBytes:   4096,
+		shutdownTimeout: time.Second,
+	})
+	if err != nil || exitCode != 0 {
+		t.Fatalf("runWorkerLoop failed: exitCode=%d err=%v", exitCode, err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 7 {
+		t.Fatalf("expected 7 responses, got %d:\n%s", len(lines), out.String())
+	}
+
+	byID := make(map[string]workerResponse)
+	for _, line := range lines {
+		var resp workerResponse
+		if err := json.Unmarshal([]byte(line), &resp); err != nil {
+			t.Fatalf("invalid JSON %q: %v", line, err)
+		}
+		byID[resp.ID] = resp
+	}
+
+	if !byID["ok"].OK || !byID["analyze-reg"].OK {
+		t.Fatalf("expected ok and analyze-reg to succeed: ok=%+v analyze=%+v", byID["ok"], byID["analyze-reg"])
+	}
+	if byID["both"].Error == nil || byID["both"].Error.Code != serrors.CodeInvalidRequest {
+		t.Fatalf("expected ERR_INVALID_REQUEST for both fields, got %+v", byID["both"])
+	}
+	if byID["neither"].Error == nil || byID["neither"].Error.Code != serrors.CodeInvalidRequest {
+		t.Fatalf("expected ERR_INVALID_REQUEST for neither field, got %+v", byID["neither"])
+	}
+	if byID["badb64"].Error == nil || byID["badb64"].Error.Code != serrors.CodeInvalidInput {
+		t.Fatalf("expected ERR_INVALID_INPUT for bad base64, got %+v", byID["badb64"])
+	}
+	if byID["toobig"].Error == nil || byID["toobig"].Error.Code != serrors.CodeInvalidInput {
+		t.Fatalf("expected ERR_INVALID_INPUT for oversized base64, got %+v", byID["toobig"])
+	}
+	if byID["empty"].Error == nil || byID["empty"].Error.Code != serrors.CodeInvalidRequest {
+		t.Fatalf("expected ERR_INVALID_REQUEST when audio_base64 is empty string (missing source), got %+v", byID["empty"])
+	}
+}
+
+func TestWriteJSON_CompactVsPrettyEqualForAllCommandsAndError(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "pretty.json")
+	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	created, err := analyzer.Register(context.Background(), engine.AudioSource{
+		Data:       []byte("fake-audio"),
+		SourceName: "ref.ogg",
+	}, "alert", engine.RegisterOptions{})
+	if err != nil {
+		t.Fatalf("Register failed: %v", err)
+	}
+	analysis, err := analyzer.AnalyzeBytes(context.Background(), []byte("fake-audio"), 5)
+	if err != nil {
+		t.Fatalf("AnalyzeBytes failed: %v", err)
+	}
+	listed, err := analyzer.ListSignatures()
+	if err != nil {
+		t.Fatalf("ListSignatures failed: %v", err)
+	}
+	if len(created) == 0 {
+		t.Fatalf("expected at least 1 created signature")
+	}
+	if err := analyzer.RemoveSignature(created[0].ID); err != nil {
+		t.Fatalf("RemoveSignature failed: %v", err)
+	}
+
+	payloads := []struct {
+		name string
+		val  any
+	}{
+		{"register", cliResponse{OK: true, Data: created}},
+		{"analyze", cliResponse{OK: true, Data: analysis}},
+		{"list", cliResponse{OK: true, Data: listed}},
+		{"remove", cliResponse{OK: true, Data: map[string]string{"removed_id": created[0].ID}}},
+		{"version", cliResponse{OK: true, Data: versionPayload()}},
+		{"error", cliResponse{OK: false, Error: &cliErrorEntry{Code: serrors.CodeInvalidInput, Message: "ERR_INVALID_INPUT: bad"}}},
+	}
+
+	for _, tc := range payloads {
+		t.Run(tc.name, func(t *testing.T) {
+			var compactBuf, prettyBuf bytes.Buffer
+			writeJSON(&compactBuf, tc.val, false)
+			writeJSON(&prettyBuf, tc.val, true)
+
+			compactStr := strings.TrimSpace(compactBuf.String())
+			prettyStr := strings.TrimSpace(prettyBuf.String())
+
+			if strings.Contains(compactStr, "\n") {
+				t.Fatalf("compact output must be single-line, got:\n%s", compactStr)
+			}
+			if !strings.Contains(prettyStr, "\n  ") {
+				t.Fatalf("pretty output must be indented with 2 spaces, got:\n%s", prettyStr)
+			}
+
+			var compactDecoded, prettyDecoded map[string]any
+			if err := json.Unmarshal([]byte(compactStr), &compactDecoded); err != nil {
+				t.Fatalf("compact JSON invalid: %v", err)
+			}
+			if err := json.Unmarshal([]byte(prettyStr), &prettyDecoded); err != nil {
+				t.Fatalf("pretty JSON invalid: %v", err)
+			}
+			if !reflect.DeepEqual(compactDecoded, prettyDecoded) {
+				t.Fatalf("compact and pretty decoded payloads differ:\ncompact=%v\npretty=%v", compactDecoded, prettyDecoded)
+			}
+		})
+	}
+}
+
+func TestWorkerLoop_IgnoresPrettyFlag(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "worker-pretty.json")
+
+	fs := flag.NewFlagSet("worker", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	bindCommonFlags(fs, &cfg)
+	if err := fs.Parse([]string{"--pretty"}); err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if !cfg.Pretty {
+		t.Fatalf("expected cfg.Pretty=true after parsing --pretty")
+	}
+
+	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	var out bytes.Buffer
+	exitCode, err := runWorkerLoop(context.Background(), nil, nil, strings.NewReader("{\"id\":\"p1\",\"op\":\"ping\"}\n"), &out, analyzer, workerLoopOptions{
+		maxConcurrency:  2,
+		maxInputBytes:   cfg.MaxInputBytes,
+		shutdownTimeout: cfg.ShutdownTimeout,
+	})
+	if err != nil || exitCode != 0 {
+		t.Fatalf("runWorkerLoop failed: exitCode=%d err=%v", exitCode, err)
+	}
+
+	trimmed := strings.TrimSpace(out.String())
+	if strings.Contains(trimmed, "\n") {
+		t.Fatalf("worker must always output one JSON line per response even with --pretty, got:\n%s", out.String())
+	}
+}
+
+type lineNotifyWriter struct {
+	mu    sync.Mutex
+	buf   bytes.Buffer
+	lines chan string
+}
+
+func (w *lineNotifyWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	n, err := w.buf.Write(p)
+	w.mu.Unlock()
+	for _, line := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
+		if line != "" {
+			w.lines <- line
+		}
+	}
+	return n, err
+}
+
+func TestWorkerLoop_SignalAfterNormalErrorExitsZero(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "normal-err-sig.json")
+	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	pr, pw := io.Pipe()
+	stopReading, cancelRead := context.WithCancel(context.Background())
+	out := &lineNotifyWriter{lines: make(chan string, 4)}
+
+	done := make(chan int, 1)
+	go func() {
+		code, runErr := runWorkerLoop(stopReading, nil, nil, pr, out, analyzer, workerLoopOptions{
+			maxConcurrency:  2,
+			maxInputBytes:   cfg.MaxInputBytes,
+			shutdownTimeout: time.Second,
+		})
+		if runErr != nil {
+			t.Errorf("runWorkerLoop error: %v", runErr)
+		}
+		done <- code
+	}()
+
+	_, _ = io.WriteString(pw, "{\"id\":\"bad\",\"op\":\"analyze\"}\n")
+	_, _ = io.WriteString(pw, "{\"id\":\"good\",\"op\":\"ping\"}\n")
+
+	<-out.lines
+	<-out.lines
+
+	cancelRead()
+	_ = pw.Close()
+
+	code := <-done
+	if code != 0 {
+		t.Fatalf("expected exit code 0 when signaled after normal error + valid response (no ERR_SHUTTING_DOWN), got %d; out:\n%s", code, out.buf.String())
+	}
+}
+
+func TestRemoveCLI_AndWorkerRemoveByLabel(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "remove-label.json")
+	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	if _, err := analyzer.Register(context.Background(), engine.AudioSource{
+		Data:       []byte("a"),
+		SourceName: "ref",
+	}, "multi", engine.RegisterOptions{
+		PitchShiftsSemitones: []float64{-2, 0},
+	}); err != nil {
+		t.Fatalf("Register failed: %v", err)
+	}
+
+	var out bytes.Buffer
+	if err := executeRemoveCLI(false, analyzer, &out, "id1", "multi"); serrors.ExtractCode(err) != serrors.CodeInvalidConfig {
+		t.Fatalf("expected ERR_INVALID_CONFIG when both --id and --label given, got %v", err)
+	}
+	if err := executeRemoveCLI(false, analyzer, &out, "", ""); serrors.ExtractCode(err) != serrors.CodeInvalidConfig {
+		t.Fatalf("expected ERR_INVALID_CONFIG when neither --id nor --label given, got %v", err)
+	}
+	if err := executeRemoveCLI(false, analyzer, &out, "", "unknown"); serrors.ExtractCode(err) != serrors.CodeSignatureNotFound {
+		t.Fatalf("expected ERR_SIGNATURE_NOT_FOUND for unknown label, got %v", err)
+	}
+
+	out.Reset()
+	if err := executeRemoveCLI(false, analyzer, &out, "", "multi"); err != nil {
+		t.Fatalf("executeRemoveCLI --label failed: %v", err)
+	}
+	var cliRespObj struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Removed []string `json:"removed"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &cliRespObj); err != nil || !cliRespObj.OK || len(cliRespObj.Data.Removed) != 2 {
+		t.Fatalf("unexpected remove --label output %q (err=%v)", out.String(), err)
+	}
+
+	// Worker remove by label + validation
+	if _, err := analyzer.Register(context.Background(), engine.AudioSource{
+		Data:       []byte("b"),
+		SourceName: "ref2",
+	}, "wlabel", engine.RegisterOptions{}); err != nil {
+		t.Fatalf("Register 2 failed: %v", err)
+	}
+
+	input := strings.Join([]string{
+		`{"id":"both","op":"remove","signature_id":"x","label":"wlabel"}`,
+		`{"id":"none","op":"remove"}`,
+		`{"id":"ok","op":"remove","label":"wlabel"}`,
+	}, "\n") + "\n"
+
+	out.Reset()
+	code, err := runWorkerLoop(context.Background(), nil, nil, strings.NewReader(input), &out, analyzer, workerLoopOptions{
+		maxConcurrency:  2,
+		maxInputBytes:   cfg.MaxInputBytes,
+		shutdownTimeout: cfg.ShutdownTimeout,
+	})
+	if err != nil || code != 0 {
+		t.Fatalf("runWorkerLoop failed: code=%d err=%v", code, err)
+	}
+
+	byID := make(map[string]workerResponse)
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var r workerResponse
+		_ = json.Unmarshal([]byte(line), &r)
+		byID[r.ID] = r
+	}
+	if byID["both"].Error == nil || byID["both"].Error.Code != serrors.CodeInvalidRequest {
+		t.Fatalf("expected ERR_INVALID_REQUEST for both, got %+v", byID["both"])
+	}
+	if byID["none"].Error == nil || byID["none"].Error.Code != serrors.CodeInvalidRequest {
+		t.Fatalf("expected ERR_INVALID_REQUEST for none, got %+v", byID["none"])
+	}
+	if !byID["ok"].OK {
+		t.Fatalf("expected ok=true for worker remove by label, got %+v", byID["ok"])
+	}
+}
+
+func TestRegisterCLI_AndWorkerWarningsOmittedWhenEmpty(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "cli-worker-warn.json")
+	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	// First registration via CLI: warnings must be omitted.
+	var out bytes.Buffer
+	if err := executeRegisterCLI(context.Background(), cfg, analyzer, strings.NewReader("audio1"), &out, "first", "0", "-"); err != nil {
+		t.Fatalf("first CLI register failed: %v", err)
+	}
+	if strings.Contains(out.String(), `"warnings"`) {
+		t.Fatalf("expected warnings omitted on non-duplicate CLI register, got %s", out.String())
+	}
+
+	// Second registration via CLI with same fake fingerprint: warnings must be present.
+	out.Reset()
+	if err := executeRegisterCLI(context.Background(), cfg, analyzer, strings.NewReader("audio2"), &out, "second", "0", "-"); err != nil {
+		t.Fatalf("second CLI register failed: %v", err)
+	}
+	if !strings.Contains(out.String(), `"WARN_POSSIBLE_DUPLICATE"`) {
+		t.Fatalf("expected WARN_POSSIBLE_DUPLICATE in CLI register response, got %s", out.String())
+	}
+
+	// Third registration via worker: warnings must be present on workerResponse.
+	b64 := base64.StdEncoding.EncodeToString([]byte("audio3"))
+	reqLine := fmt.Sprintf(`{"id":"wdup","op":"register","audio_base64":%q,"label":"third"}`+"\n", b64)
+	out.Reset()
+	code, err := runWorkerLoop(context.Background(), nil, nil, strings.NewReader(reqLine), &out, analyzer, workerLoopOptions{
+		maxConcurrency:  2,
+		maxInputBytes:   cfg.MaxInputBytes,
+		shutdownTimeout: cfg.ShutdownTimeout,
+	})
+	if err != nil || code != 0 {
+		t.Fatalf("runWorkerLoop failed: code=%d err=%v", code, err)
+	}
+	var resp workerResponse
+	if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+		t.Fatalf("invalid worker JSON %q: %v", out.String(), err)
+	}
+	if !resp.OK || len(resp.Warnings) != 1 || resp.Warnings[0].Code != engine.WarnPossibleDuplicate {
+		t.Fatalf("expected OK=true with WARN_POSSIBLE_DUPLICATE, got %+v", resp)
+	}
+}
