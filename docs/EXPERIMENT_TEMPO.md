@@ -76,7 +76,7 @@ Setup: the 5 positives are the registered references themselves, time-stretched 
 | 1.15 | 0.8004 | 0.8693 | 0.8951 | 0.6523 | 0.80 |
 | 1.25 | 0.7599 | 0.8059 | 0.8239 | 0.6523 | 0.75 |
 
-Reading: at every tested ratio all positives stay above the highest negative (0.6523). With the default `--dup-threshold` style cut of 0.85, ratios below 0.90 or above 1.10 would be missed; a threshold near 0.75 separates both groups at every ratio on this corpus.
+Reading: at every tested ratio all positives stay above the highest negative (0.6523). A cut of 0.85 would miss ratios below 0.90 or above 1.10; a threshold near 0.75 separates both groups at every ratio on this corpus.
 
 ## Synthetic Script Validation
 

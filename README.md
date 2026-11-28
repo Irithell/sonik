@@ -532,7 +532,7 @@ Example: the `analyze` response above has `has_sufficient_fingerprint: true`, si
 ## Contributing
 
 1. Run `gofmt -w .` and `go vet ./...`.
-2. Run the tests with the race detector: `go test -race ./...`. Most tests use a fake media extractor, so `ffmpeg` and `fpcalc` are not required; tests that need the real binaries skip themselves when they are missing.
+2. Run the tests with the race detector: `go test -race ./...`. The test suite uses a fake media extractor, so `ffmpeg` and `fpcalc` are not required.
 3. Optional corpus check: set `SONIK_GOLDEN_DIR` to a directory with your own audio files and the expected-results files described in `internal/fingerprint/testdata/README.md`.
 4. Benchmarks: `go test -run '^$' -bench . -benchmem ./internal/fingerprint ./internal/engine`. Results are in [Benchmarks](docs/BENCHMARKS.md).
 5. Analysis scripts live in `scripts/`. `scripts/tempo_experiment.sh` measures similarity under speed changes; see [Tempo Experiment](docs/EXPERIMENT_TEMPO.md).
