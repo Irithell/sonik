@@ -88,19 +88,21 @@ func (b *sqliteBackend) ensureOpen(ctx context.Context) (*sql.DB, error) {
 		return nil, serrors.Wrap(serrors.CodeStoreIO, "failed to create SQLite store directory", err)
 	}
 
-	db, err := sql.Open("sqlite", b.path)
+	absPath, absErr := filepath.Abs(b.path)
+	if absErr != nil {
+		absPath = b.path
+	}
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)", filepath.ToSlash(absPath), b.busyTimeoutMs())
+
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, serrors.Wrap(serrors.CodeStoreIO, "failed to open SQLite database", err)
 	}
-	// data_version is tracked per connection; pinning 1 connection prevents self-write reloads.
+	// data_version is tracked per connection; keep a single persistent connection so own writes never bump it.
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-
-	pragmas := fmt.Sprintf("PRAGMA busy_timeout = %d; PRAGMA journal_mode = WAL;", b.busyTimeoutMs())
-	if _, err := db.ExecContext(ctx, pragmas); err != nil {
-		_ = db.Close()
-		return nil, mapSQLiteErr(err, "failed to configure SQLite pragmas")
-	}
+	db.SetConnMaxLifetime(0)
+	db.SetConnMaxIdleTime(0)
 
 	if err := b.initSchema(ctx, db); err != nil {
 		_ = db.Close()
@@ -483,6 +485,8 @@ func (b *sqliteBackend) Close() error {
 	if db == nil {
 		return nil
 	}
+	// Checkpoint WAL frames into the main DB file before closing so sidecars can be removed cleanly.
+	_, _ = db.Exec(`PRAGMA wal_checkpoint(TRUNCATE);`)
 	return db.Close()
 }
 

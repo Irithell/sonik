@@ -1574,3 +1574,47 @@ func TestCLI_DuplicateStoreFlagPathAndRegisterTwoStoresErrInvalidConfig(t *testi
 		t.Fatalf("expected ERR_INVALID_CONFIG for CLI register with two stores, got %v", err)
 	}
 }
+
+func TestExportSQLite_CheckpointNoWALSHMAndReopens(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "src.db")
+	dstPath := filepath.Join(dir, "exported.db")
+
+	cfg := config.Default()
+	cfg.Stores = config.SingleStore(srcPath)
+	cfg.DupThreshold = 0
+	a, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor src failed: %v", err)
+	}
+	defer a.Close()
+
+	if _, err := a.Register(context.Background(), engine.AudioSource{Data: []byte("audio"), SourceName: "clip"}, "wal-test", engine.RegisterOptions{
+		PitchShiftsSemitones: []float64{-2, 0, 2},
+	}); err != nil {
+		t.Fatalf("Register failed: %v", err)
+	}
+
+	var out bytes.Buffer
+	if err := executeExportCLI(false, a, &out, dstPath, store.FormatSQLite, false); err != nil {
+		t.Fatalf("Export SQLite failed: %v", err)
+	}
+	for _, sidecar := range []string{dstPath + "-wal", dstPath + "-shm"} {
+		if _, err := os.Stat(sidecar); !os.IsNotExist(err) {
+			t.Fatalf("exported SQLite destination must not have sidecar %s", sidecar)
+		}
+	}
+
+	// Verify exported DB opens cleanly in a fresh independent Analyzer instance.
+	reopenCfg := config.Default()
+	reopenCfg.Stores = config.SingleStore(dstPath)
+	reopened, err := engine.NewWithExtractor(reopenCfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("failed to reopen exported SQLite DB: %v", err)
+	}
+	defer reopened.Close()
+	items, err := reopened.ListSignatures()
+	if err != nil || len(items) != 3 {
+		t.Fatalf("expected 3 signatures in reopened DB, got len=%d err=%v", len(items), err)
+	}
+}

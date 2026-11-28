@@ -759,15 +759,7 @@ func (a *Analyzer) Import(inPath string, inFormat store.Format, onConflict strin
 		return 0, 0, serrors.New(serrors.CodeInvalidInput, fmt.Sprintf("import path %s is a directory", inPath))
 	}
 
-	srcStore, err := store.NewWithOptionsAndFormat(inPath, inFormat, a.cfg.LockTimeout)
-	if err != nil {
-		return 0, 0, err
-	}
-	defer srcStore.Close()
-	if err := srcStore.Load(); err != nil {
-		return 0, 0, err
-	}
-	sigs, err := srcStore.List()
+	sigs, err := store.ReadOnlySignatures(inPath, inFormat)
 	if err != nil {
 		return 0, 0, err
 	}

@@ -368,6 +368,8 @@ In this example `distinct_label_margin` is 0.2951 because the best signature of 
 
 Supported extensions under `--store-format auto` are `.jsonl` (`jsonl`), `.db`/`.sqlite`/`.sqlite3` (`sqlite`), and `.json` or any other extension (`json`). `export` writes atomically to `--out` (`ERR_INVALID_INPUT` if `--out` matches `--store` or already exists without `--overwrite`). `import` loads signatures from `--in` into `--store` using `--on-conflict fail` (atomic `ERR_ID_CONFLICT` rollback) or `skip` (`{"imported":N,"skipped":M}`). `export`, `import`, `register`, and `remove` require a single `--store`.
 
+> **Note:** Do not copy a live `.db` store file with `cp` while `sonik` is running in WAL mode, because recent writes may still live in `-wal`/`-shm` sidecars; always use `sonik export` for consistent backups.
+
 ### Compare Stores
 
 ```bash

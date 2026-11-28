@@ -325,6 +325,10 @@ func TestJSONLAndSQLite_ChangedAndOwnWriteNoReload(t *testing.T) {
 			if err := sA.AddBatch([]fingerprint.Signature{{ID: "a1", Label: "a", Variant: "original", CreatedAt: "2026-11-28T00:00:00Z", Fingerprint: []uint32{1, 2, 3, 4}}}); err != nil {
 				t.Fatalf("Add A failed: %v", err)
 			}
+			changedAfterOwn, err := cbA.Changed(context.Background())
+			if err != nil || changedAfterOwn {
+				t.Fatalf("expected Changed()==false after own write in %s, got changed=%v err=%v", tc.name, changedAfterOwn, err)
+			}
 			loadsAfterOwn := cbA.loads()
 			itemsA, err := sA.List()
 			if err != nil || len(itemsA) != 1 {
