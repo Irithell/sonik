@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -188,16 +189,20 @@ func BenchmarkCompare(b *testing.B) {
 	seed(pathA, makeSigs("a", 200))
 	seed(pathB, makeSigs("b", 200))
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if _, err := CompareStores(CompareOptions{
-			PathA:            pathA,
-			PathB:            pathB,
-			Threshold:        0.85,
-			MinOverlapFrames: 8,
-			Concurrency:      4,
-		}); err != nil {
-			b.Fatal(err)
-		}
+	for _, conc := range []int{1, 4, 8} {
+		conc := conc
+		b.Run(fmt.Sprintf("concurrency=%d", conc), func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				if _, err := CompareStores(CompareOptions{
+					PathA:            pathA,
+					PathB:            pathB,
+					Threshold:        0.85,
+					MinOverlapFrames: 8,
+					Concurrency:      conc,
+				}); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
