@@ -48,13 +48,13 @@ jobs:
           sh scripts/test_install.sh
           bash scripts/test_install.sh
 
-      - name: Run shellcheck (if available)
+      - name: Run shellcheck
         run: |
-          if command -v shellcheck >/dev/null 2>&1; then
-            shellcheck install.sh scripts/*.sh || echo "::warning::shellcheck reported findings"
-          else
-            echo "shellcheck not installed on runner"
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
           fi
+          shellcheck install.sh scripts/*.sh
 
       - name: Build binary (CGO disabled)
         run: CGO_ENABLED=0 go build ./...
@@ -75,3 +75,9 @@ jobs:
 
       - name: Run tests
         run: go test ./...
+
+      - name: Run install script tests (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          sh scripts/test_install.sh
+          bash scripts/test_install.sh
