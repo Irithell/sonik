@@ -1,16 +1,16 @@
 # Design Note: Local Sub-Window Matching vs `--tempo-shifts`
 
-> **Status:** Design note (`P3.4`). No matcher code changes are included in this document.
+> **Status:** Design note. No matcher code changes are included in this document.
 
 ## 1. Problem
 
 When a long clip is played back at a different tempo or speed (for example, `1.15x` over `30 s`), Chromaprint sub-fingerprints compress or expand in time (~`0.12 s/frame`). Global 1:1 sliding-window matching (`ScorePair`) tests rigid integer frame offsets without time warping, so alignment drifts across long windows and similarity drops quickly once drift exceeds half a frame.
 
-## 2. Option A: Registration-Time Tempo Variants (`--tempo-shifts`, `P3.3`)
+## 2. Option A: Registration-Time Tempo Variants (`--tempo-shifts`, not implemented)
 
 Option A pre-computes tempo-shifted fingerprints during `sonik register`, preserving the rigid global matcher (`ScorePair`) unchanged at analysis time.
 
-- **Variant naming (`P3.3` final format):**
+- **Variant naming:**
   - `original` (`pitch = 0`, `tempo = 1.0`)
   - `pitch:<signed>` (e.g., `pitch:+2`, `pitch:-2`)
   - `tempo:<ratio>` (e.g., `tempo:1.15`, `tempo:0.9`)
@@ -18,7 +18,7 @@ Option A pre-computes tempo-shifted fingerprints during `sonik register`, preser
 - **Measured storage cost per signature** (exported from a 24-signature real `.ogg` store via `sonik export`, matching schema v2):
   - **`json` store:** `48,180 bytes / 24 signatures` = **`2,007.5 B/signature`** (~`1.96 KiB`; consistent with `~2.07 KB/signature` observed on the 150-signature run in [BENCHMARKS.md](BENCHMARKS.md)).
   - **`sqlite` store:** `32,768 bytes / 24 signatures` = **`1,365.3 B/signature`** (~`1.33 KiB`).
-- **Measured per-pair scan cost (`P3.1`):**
+- **Measured per-pair scan cost (the Match Scaling benchmarks):**
   - `realistic` profile (40-frame signature, 240-frame query): **`23,675 ns/op`** (`~0.0237 ms/pair`, `0 allocs/op`).
   - `heavy` profile (250-frame signature, 100-frame query): **`54,395 ns/op`** (`~0.0544 ms/pair`, `0 allocs/op`).
   - Because `register` stores `pitch × tempo` variants, total store size and linear scan cost scale multiplicatively with the number of registered variants.

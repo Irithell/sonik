@@ -140,4 +140,4 @@ Synthetic matcher microbenchmarks run with `go test -run='^$' -bench='Benchmark(
 | `heavy` | 1000 | 58693702 | 58.69 | 213544 | 6 |
 | `heavy` | 10000 | 610463874 | 610.46 | 2089512 | 6 |
 
-**LSH Gate Check:** `realistic` at 1,000 signatures measures `25.30 ms/op` (> 10 ms threshold) → **LSH gate failed** (`P4.4` design note warranted in Phase 4).
+Match time grows linearly with the number of signatures: about 25 µs per signature in the realistic profile (0.25 ms at 10 signatures, 25.30 ms at 1,000, 252.54 ms at 10,000). At the store sizes in use today this cost is negligible compared to decoding and fingerprinting (about 130 ms per file), so no index is planned. If stores grow beyond a few thousand signatures, a candidate pre-filter should be designed first.

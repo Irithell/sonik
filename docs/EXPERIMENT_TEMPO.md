@@ -1,6 +1,6 @@
 # Tempo Sensitivity Experiment (`scripts/tempo_experiment.sh`)
 
-This guide explains how to measure Chromaprint sensitivity under time-stretching (`ffmpeg -filter:a atempo=...`) before deciding whether to enable tempo-shifted reference registration (`P3.3`) or local sub-window matching ([DESIGN_LOCAL_MATCHING.md](DESIGN_LOCAL_MATCHING.md)).
+This guide explains how to measure Chromaprint sensitivity under time-stretching (`ffmpeg -filter:a atempo=...`) before deciding whether to enable `--tempo-shifts` registration (not implemented) or local sub-window matching ([DESIGN_LOCAL_MATCHING.md](DESIGN_LOCAL_MATCHING.md)).
 
 ## Purpose
 
