@@ -20,6 +20,7 @@
 [![Limitations](https://img.shields.io/badge/Limitations-1e1e2e?style=for-the-badge&labelColor=fab387&color=181825)](#limitations)
 [![Acceptance](https://img.shields.io/badge/Acceptance_Criteria-1e1e2e?style=for-the-badge&labelColor=f38ba8&color=181825)](#verified-acceptance-criteria)
 [![Match Scaling](https://img.shields.io/badge/Match_Scaling-1e1e2e?style=for-the-badge&labelColor=74c7ec&color=181825)](#match-scaling)
+[![Store Comparison](https://img.shields.io/badge/Store_Comparison-1e1e2e?style=for-the-badge&labelColor=94e2d5&color=181825)](#store-comparison)
 
 </div>
 
@@ -144,3 +145,15 @@ Synthetic matcher microbenchmarks run with `go test -run='^$' -bench='Benchmark(
 Match time grows linearly with the number of signatures: about 25 µs per signature in the realistic profile (0.25 ms at 10 signatures, 25.30 ms at 1,000, 252.54 ms at 10,000). At the store sizes in use today this cost is negligible compared to decoding and fingerprinting (about 130 ms per file), so no index is planned. If stores grow beyond a few thousand signatures, a candidate pre-filter should be designed first.
 
 See also: [Design: Local Matching](DESIGN_LOCAL_MATCHING.md).
+
+## Store Comparison
+
+Measured on the same environment as Match Scaling (`Intel(R) Core(TM) i7-3770S CPU @ 3.10GHz`, `8` logical cores, `go1.26.2-X:nodwarf5 linux/amd64`) using `go test -run '^$' -bench BenchmarkCompare -benchmem ./internal/engine` (`200 × 200` signatures of `250` frames):
+
+| `--concurrency` | Wall Time (`ns/op` equiv.) | B/op | allocs/op | Speedup |
+| :---: | ---: | ---: | ---: | ---: |
+| `1` | 5.53 s | 3,064,216 | 4,461 | 1.00× |
+| `4` | 1.79 s | 3,065,624 | 4,466 | 3.09× |
+| `8` | 1.45 s | 3,068,024 | 4,473 | 3.82× |
+
+Comparison cost grows with the product of the two store sizes.
