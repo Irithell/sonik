@@ -112,3 +112,32 @@ A cap of 0 means no duration limit. The Constrained profile (15 s cap) and the o
 3. Concurrent `register` operations with and without pitch variants complete with 0 errors and valid atomic JSON store persistence.
 4. `sonik worker` peak RSS remains <= 51 MB up to 8 concurrent workers and <= 125 MB under 16-worker unlimited-duration burst stress. These figures cover the `sonik worker` process only (see Limitations).
 5. Short audio returning `Empty fingerprint` from `fpcalc` yields `has_sufficient_fingerprint: false` without error.
+
+## Match Scaling
+
+Synthetic matcher microbenchmarks run with `go test -run='^$' -bench='Benchmark(RankMatches|ScorePair)' -benchmem ./internal/fingerprint` (fixed seed `42`, `--min-overlap 8`, `--top-k 5`):
+
+- **Environment:** `goos: linux`, `goarch: amd64`, `cpu: Intel(R) Core(TM) i7-3770S CPU @ 3.10GHz`, `GOMAXPROCS: 8`, `Go: go1.26.2-X:nodwarf5 linux/amd64`.
+- **Profiles:** `realistic` (40-frame signature, 240-frame query) and `heavy` (250-frame signature, 100-frame query).
+
+### Per-Pair Cost (`BenchmarkScorePair`)
+
+| Profile | ns/op | ms/op | B/op | allocs/op |
+| :--- | ---: | ---: | ---: | ---: |
+| `realistic` (40 vs 240 frames) | 23675 | 0.0237 | 0 | 0 |
+| `heavy` (250 vs 100 frames) | 54395 | 0.0544 | 0 | 0 |
+
+### Store-Size Scaling (`BenchmarkRankMatches`)
+
+| Profile | Signatures | ns/op | ms/op | B/op | allocs/op |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `realistic` | 10 | 249306 | 0.25 | 2728 | 6 |
+| `realistic` | 100 | 2383908 | 2.38 | 22312 | 6 |
+| `realistic` | 1000 | 25301523 | 25.30 | 213546 | 6 |
+| `realistic` | 10000 | 252544464 | 252.54 | 2089516 | 6 |
+| `heavy` | 10 | 548355 | 0.55 | 2728 | 6 |
+| `heavy` | 100 | 5453611 | 5.45 | 22312 | 6 |
+| `heavy` | 1000 | 58693702 | 58.69 | 213544 | 6 |
+| `heavy` | 10000 | 610463874 | 610.46 | 2089512 | 6 |
+
+**LSH Gate Check:** `realistic` at 1,000 signatures measures `25.30 ms/op` (> 10 ms threshold) → **LSH gate failed** (`P4.4` design note warranted in Phase 4).

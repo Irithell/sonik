@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `P3.1`: `BenchmarkRankMatches` (`realistic` and `heavy` profiles, 10–10,000 signatures) and `BenchmarkScorePair` in `internal/fingerprint`, plus measured scaling results in `docs/BENCHMARKS.md`.
 - `P2.4`: Read-only directional `sonik compare --a <path> --b <path> [--threshold 0.85]` CLI command using `fingerprint.ScorePair` and `--concurrency` workers.
 - `P2.3`: Multiple `--store` (`[alias=]path`, or `SONIK_STORE_PATH` separated by `os.PathListSeparator`) for unified `analyze` and `list`, worker `stores`/`store` routing, and merged `distinct_label_margin` over all scores before `--top-k` truncation.
 - `P2.2`: `jsonl` and pure-Go `sqlite` (`modernc.org/sqlite`) store backends, `--store-format` (`SONIK_STORE_FORMAT`), `Backend.AddSkipExisting`, and `sonik export` / `sonik import` commands with atomic export and `--on-conflict fail|skip`.
