@@ -78,6 +78,8 @@ BAD_HASH="0000000000000000000000000000000000000000000000000000000000000000"
 
 printf '%s  %s\n' "$GOOD_HASH" "$ASSET" > "${FIXTURES}/checksums.good.sha256"
 printf '%s  %s\n' "$BAD_HASH" "$ASSET" > "${FIXTURES}/checksums.bad.sha256"
+printf '%s  %s\n' "$GOOD_HASH" "sonik-other-arch" > "${FIXTURES}/checksums.missing-asset.sha256"
+: > "${FIXTURES}/checksums.empty.sha256"
 
 cat > "${BIN_STUB}/curl" <<'EOF'
 #!/bin/sh
@@ -105,9 +107,15 @@ if [ -z "$out" ] || [ -z "$url" ]; then
 fi
 case "$url" in
   */checksums.sha256)
+    if [ "${STUB_FAIL_CHECKSUMS:-0}" = "1" ]; then
+      exit 22
+    fi
     cp "$STUB_CHECKSUMS_FILE" "$out"
     ;;
   */sonik-*)
+    if [ "${STUB_FAIL_BIN:-0}" = "1" ]; then
+      exit 22
+    fi
     cp "$STUB_BIN_FILE" "$out"
     ;;
   *)
@@ -119,11 +127,11 @@ EOF
 chmod +x "${BIN_STUB}/curl"
 
 assert_dir_empty() {
-  dir="$1"
-  label="$2"
-  leftover="$(ls -A "$dir")"
-  if [ -n "$leftover" ]; then
-    printf 'FAIL [%s]: leftover files in %s: %s\n' "$label" "$dir" "$leftover" >&2
+  _dir="$1"
+  _tag="$2"
+  _leftover="$(ls -A "$_dir")"
+  if [ -n "$_leftover" ]; then
+    printf 'FAIL [%s]: leftover files in %s: %s\n' "$_tag" "$_dir" "$_leftover" >&2
     return 1
   fi
 }
@@ -141,6 +149,8 @@ run_valid_case() {
   PATH="${BIN_STUB}:${PATH}" \
   STUB_BIN_FILE="${FIXTURES}/${ASSET}" \
   STUB_CHECKSUMS_FILE="${FIXTURES}/checksums.good.sha256" \
+  STUB_FAIL_BIN=0 \
+  STUB_FAIL_CHECKSUMS=0 \
   "$shell_bin" "$TARGET_ABS" >"${case_dir}/stdout" 2>"${case_dir}/stderr"
   rc=$?
   set -e
@@ -169,9 +179,14 @@ run_valid_case() {
   printf 'PASS [valid/%s]: exit=0 empty_stderr=true cleaned_tmpdir=true\n' "$shell_bin"
 }
 
-run_bad_checksum_case() {
-  shell_bin="$1"
-  case_dir="${work_dir}/bad-${shell_bin}"
+run_failure_case() {
+  label="$1"
+  shell_bin="$2"
+  checksum_file="$3"
+  fail_bin="$4"
+  fail_checksums="$5"
+
+  case_dir="${work_dir}/${label}-${shell_bin}"
   inst_dir="${case_dir}/bin"
   priv_tmp="${case_dir}/tmp"
   mkdir -p "$inst_dir" "$priv_tmp"
@@ -181,24 +196,35 @@ run_bad_checksum_case() {
   SONIK_INSTALL_DIR="$inst_dir" \
   PATH="${BIN_STUB}:${PATH}" \
   STUB_BIN_FILE="${FIXTURES}/${ASSET}" \
-  STUB_CHECKSUMS_FILE="${FIXTURES}/checksums.bad.sha256" \
+  STUB_CHECKSUMS_FILE="$checksum_file" \
+  STUB_FAIL_BIN="$fail_bin" \
+  STUB_FAIL_CHECKSUMS="$fail_checksums" \
   "$shell_bin" "$TARGET_ABS" >"${case_dir}/stdout" 2>"${case_dir}/stderr"
   rc=$?
   set -e
 
   if [ "$rc" -eq 0 ]; then
-    printf 'FAIL [bad-checksum/%s]: expected non-zero exit, got 0\n' "$shell_bin" >&2
+    printf 'FAIL [%s/%s]: expected non-zero exit, got 0\n' "$label" "$shell_bin" >&2
     return 1
   fi
   if [ -e "${inst_dir}/sonik" ]; then
-    printf 'FAIL [bad-checksum/%s]: unexpected binary installed on checksum failure\n' "$shell_bin" >&2
+    printf 'FAIL [%s/%s]: unexpected binary installed on failure\n' "$label" "$shell_bin" >&2
     return 1
   fi
-  assert_dir_empty "$priv_tmp" "bad-checksum/${shell_bin}"
-  printf 'PASS [bad-checksum/%s]: exit=%d no_binary=true cleaned_tmpdir=true\n' "$shell_bin" "$rc"
+  assert_dir_empty "$priv_tmp" "${label}/${shell_bin}"
+  printf 'PASS [%s/%s]: exit=%d no_binary=true cleaned_tmpdir=true\n' "$label" "$shell_bin" "$rc"
 }
 
-run_valid_case sh
-run_valid_case bash
-run_bad_checksum_case sh
-run_bad_checksum_case bash
+SHELLS="sh bash"
+if command -v dash >/dev/null 2>&1; then
+  SHELLS="sh bash dash"
+fi
+
+for s in $SHELLS; do
+  run_valid_case "$s"
+  run_failure_case "bad-checksum" "$s" "${FIXTURES}/checksums.bad.sha256" 0 0
+  run_failure_case "missing-asset-checksum" "$s" "${FIXTURES}/checksums.missing-asset.sha256" 0 0
+  run_failure_case "empty-checksums" "$s" "${FIXTURES}/checksums.empty.sha256" 0 0
+  run_failure_case "curl-fail-binary" "$s" "${FIXTURES}/checksums.good.sha256" 1 0
+  run_failure_case "curl-fail-checksums" "$s" "${FIXTURES}/checksums.good.sha256" 0 1
+done

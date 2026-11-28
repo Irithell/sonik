@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- install.sh keeps pipefail where the shell supports it, and the installer tests cover missing and empty checksums on Linux and macOS.
+
 ## [0.2.1] - 2026-11-28
 
 ### Fixed
