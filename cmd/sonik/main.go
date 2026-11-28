@@ -29,6 +29,7 @@ import (
 	"github.com/Irithell/sonik/internal/config"
 	"github.com/Irithell/sonik/internal/engine"
 	serrors "github.com/Irithell/sonik/internal/errors"
+	"github.com/Irithell/sonik/internal/store"
 )
 
 const repoSlug = "Irithell/sonik"
@@ -109,6 +110,10 @@ func main() {
 		err = runList(&cfg, logger, args)
 	case "remove":
 		err = runRemove(&cfg, logger, args)
+	case "export":
+		err = runExport(&cfg, logger, args)
+	case "import":
+		err = runImport(&cfg, logger, args)
 	case "worker":
 		err = runWorker(&cfg, logger, args)
 	default:
@@ -147,6 +152,8 @@ COMMANDS:
     analyze  [flags] <file | ->              Analyze audio and return ranked matches + signals
     list     [flags]                         List all registered signatures
     remove   [flags] (--id <id> | --label <name>)  Remove signatures by ID or label
+    export   [flags] --out <path>            Export store signatures to JSON, JSONL, or SQLite
+    import   [flags] --in <path>             Import signatures from JSON, JSONL, or SQLite
     worker   [flags]                         Run persistent JSON-lines worker on stdin/stdout
     doctor   [flags]                         Verify ffmpeg, fpcalc, and store directory access
     update                                   Download and install the latest sonik release
@@ -155,6 +162,7 @@ COMMANDS:
 
 COMMON FLAGS:
     --store <path>          Signature store JSON path (default: sonik-signatures.json)
+    --store-format <fmt>    Store format: auto, json, jsonl, sqlite (default: auto)
     --ffmpeg <path>         Path to ffmpeg binary (default: ffmpeg)
     --fpcalc <path>         Path to fpcalc binary (default: fpcalc)
     --concurrency <n>       Max concurrent media subprocesses (default: CPU count)
@@ -195,6 +203,7 @@ func (m *msDurationValue) Set(val string) error {
 
 func bindCommonFlags(fs *flag.FlagSet, cfg *config.Config) {
 	fs.StringVar(&cfg.StorePath, "store", cfg.StorePath, "path to signature store JSON file")
+	fs.StringVar(&cfg.StoreFormat, "store-format", cfg.StoreFormat, "store format (auto, json, jsonl, sqlite)")
 	fs.StringVar(&cfg.FFmpegPath, "ffmpeg", cfg.FFmpegPath, "path to ffmpeg binary")
 	fs.StringVar(&cfg.FpcalcPath, "fpcalc", cfg.FpcalcPath, "path to fpcalc binary")
 	fs.IntVar(&cfg.MaxConcurrency, "concurrency", cfg.MaxConcurrency, "maximum concurrent media subprocesses")
@@ -606,6 +615,92 @@ func executeRemoveCLI(pretty bool, analyzer *engine.Analyzer, out io.Writer, id,
 		return err
 	}
 	writeJSON(out, cliResponse{OK: true, Data: map[string]any{"removed": removed}}, pretty)
+	return nil
+}
+
+func runExport(cfg *config.Config, logger *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("export", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	bindCommonFlags(fs, cfg)
+
+	var outPath string
+	var outFormat string
+	var overwrite bool
+	fs.StringVar(&outPath, "out", "", "output file path")
+	fs.StringVar(&outFormat, "out-format", "auto", "output format (auto, json, jsonl, sqlite)")
+	fs.BoolVar(&overwrite, "overwrite", false, "overwrite existing output file")
+
+	if err := fs.Parse(args); err != nil {
+		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid export flags", err)
+	}
+	if _, err := store.ParseFormat(outFormat); err != nil {
+		return err
+	}
+
+	analyzer, err := engine.New(*cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer analyzer.Close()
+
+	return executeExportCLI(cfg.Pretty, analyzer, os.Stdout, outPath, store.Format(outFormat), overwrite)
+}
+
+func executeExportCLI(pretty bool, analyzer *engine.Analyzer, out io.Writer, outPath string, outFormat store.Format, overwrite bool) error {
+	count, err := analyzer.Export(outPath, outFormat, overwrite)
+	if err != nil {
+		return err
+	}
+	writeJSON(out, cliResponse{
+		OK: true,
+		Data: map[string]any{
+			"exported": count,
+			"out":      outPath,
+		},
+	}, pretty)
+	return nil
+}
+
+func runImport(cfg *config.Config, logger *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("import", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	bindCommonFlags(fs, cfg)
+
+	var inPath string
+	var inFormat string
+	var onConflict string
+	fs.StringVar(&inPath, "in", "", "input file path")
+	fs.StringVar(&inFormat, "in-format", "auto", "input format (auto, json, jsonl, sqlite)")
+	fs.StringVar(&onConflict, "on-conflict", "fail", "conflict handling (fail or skip)")
+
+	if err := fs.Parse(args); err != nil {
+		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid import flags", err)
+	}
+	if _, err := store.ParseFormat(inFormat); err != nil {
+		return err
+	}
+
+	analyzer, err := engine.New(*cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer analyzer.Close()
+
+	return executeImportCLI(cfg.Pretty, analyzer, os.Stdout, inPath, store.Format(inFormat), onConflict)
+}
+
+func executeImportCLI(pretty bool, analyzer *engine.Analyzer, out io.Writer, inPath string, inFormat store.Format, onConflict string) error {
+	imported, skipped, err := analyzer.Import(inPath, inFormat, onConflict)
+	if err != nil {
+		return err
+	}
+	writeJSON(out, cliResponse{
+		OK: true,
+		Data: map[string]any{
+			"imported": imported,
+			"skipped":  skipped,
+		},
+	}, pretty)
 	return nil
 }
 

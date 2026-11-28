@@ -171,7 +171,8 @@ Setting `--max-seconds`, `--max-bytes`, `--timeout-ms`, or `--lock-timeout-ms` t
 
 | Flag | Environment Variable | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--store` | `SONIK_STORE_PATH` | `sonik-signatures.json` | Path to the JSON file storing registered signatures |
+| `--store` | `SONIK_STORE_PATH` | `sonik-signatures.json` | Path to the signature store file |
+| `--store-format` | `SONIK_STORE_FORMAT` | `auto` | Store backend format: `auto` (by extension), `json`, `jsonl`, or `sqlite` |
 | `--ffmpeg` | `SONIK_FFMPEG_PATH` | `ffmpeg` | Path to the `ffmpeg` binary used to decode audio into 16 kHz mono PCM |
 | `--fpcalc` | `SONIK_FPCALC_PATH` | `fpcalc` | Path to the `fpcalc` binary used to generate Chromaprint sub-fingerprints |
 | `--concurrency` | `SONIK_MAX_CONCURRENCY` | CPU count | Max simultaneous `ffmpeg`/`fpcalc` subprocesses; limits CPU and RAM under burst traffic See [Benchmarks](docs/BENCHMARKS.md) for sizing. |
@@ -352,6 +353,15 @@ In this example `distinct_label_margin` is 0.2951 because the best signature of 
 ```
 
 `list` prints every registered signature. `remove` accepts either `--id <id>` (deletes one signature and returns `{"removed_id":"..."}`) or `--label <name>` (atomically deletes every signature with that label and returns `{"removed":["..."]}`). Passing both or neither returns `ERR_INVALID_CONFIG`.
+
+### Export and Import Stores
+
+```bash
+./bin/sonik export --store ./signatures.json --out ./backup.db [--out-format auto|json|jsonl|sqlite] [--overwrite]
+./bin/sonik import --store ./signatures.db --in ./backup.jsonl [--in-format auto|json|jsonl|sqlite] [--on-conflict fail|skip]
+```
+
+Supported extensions under `--store-format auto` are `.jsonl` (`jsonl`), `.db`/`.sqlite`/`.sqlite3` (`sqlite`), and `.json` or any other extension (`json`). `export` writes atomically to `--out` (`ERR_INVALID_INPUT` if `--out` matches `--store` or already exists without `--overwrite`). `import` loads signatures from `--in` into `--store` using `--on-conflict fail` (atomic `ERR_ID_CONFLICT` rollback) or `skip` (`{"imported":N,"skipped":M}`).
 
 ### Persistent Worker Mode
 

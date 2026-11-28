@@ -13,6 +13,7 @@ import (
 // Zero values for MaxAnalyzeSeconds, ProcessTimeout, and MaxInputBytes disable those limits.
 type Config struct {
 	StorePath         string
+	StoreFormat       string
 	FFmpegPath        string
 	FpcalcPath        string
 	MaxConcurrency    int
@@ -39,6 +40,7 @@ func Default() Config {
 
 	cfg := Config{
 		StorePath:         envOrDefault("SONIK_STORE_PATH", "sonik-signatures.json"),
+		StoreFormat:       envOrDefault("SONIK_STORE_FORMAT", "auto"),
 		FFmpegPath:        envOrDefault("SONIK_FFMPEG_PATH", "ffmpeg"),
 		FpcalcPath:        envOrDefault("SONIK_FPCALC_PATH", "fpcalc"),
 		MaxConcurrency:    envIntOrDefault("SONIK_MAX_CONCURRENCY", workers),
@@ -63,6 +65,11 @@ func Default() Config {
 func (c Config) Validate() error {
 	if c.StorePath == "" {
 		return fmt.Errorf("store_path must not be empty")
+	}
+	switch c.StoreFormat {
+	case "", "auto", "json", "jsonl", "sqlite":
+	default:
+		return fmt.Errorf("store_format must be auto, json, jsonl, or sqlite")
 	}
 	if c.FFmpegPath == "" {
 		return fmt.Errorf("ffmpeg_path must not be empty")

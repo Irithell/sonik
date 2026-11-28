@@ -410,6 +410,10 @@ func (c *countingBackend) Add(ctx context.Context, sigs []fingerprint.Signature)
 	return c.inner.Add(ctx, sigs)
 }
 
+func (c *countingBackend) AddSkipExisting(ctx context.Context, sigs []fingerprint.Signature) (int, int, error) {
+	return c.inner.AddSkipExisting(ctx, sigs)
+}
+
 func (c *countingBackend) Remove(ctx context.Context, ids []string) ([]string, error) {
 	return c.inner.Remove(ctx, ids)
 }

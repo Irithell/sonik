@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `P2.2`: `jsonl` and pure-Go `sqlite` (`modernc.org/sqlite`) store backends, `--store-format` (`SONIK_STORE_FORMAT`), `Backend.AddSkipExisting`, and `sonik export` / `sonik import` commands with atomic export and `--on-conflict fail|skip`.
 - `P2.6`: Duplicate similarity detection on `register` via `--dup-threshold` (`SONIK_DUP_THRESHOLD`, default `0.85`), emitting top-level `warnings` with `WARN_POSSIBLE_DUPLICATE` without failing registration.
 - `P2.5`: Atomic `remove --label` CLI flag and worker `remove` `label` field via `Backend.RemoveByLabel`, returning `{"removed":[...]}`.
 - `P2.1`: Custom ID templates via `--id-pattern` (`SONIK_ID_PATTERN`) and worker `id_pattern`, Latin-1 label slugification, `ERR_ID_CONFLICT` atomic collision detection, and random retry.

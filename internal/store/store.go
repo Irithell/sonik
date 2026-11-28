@@ -28,9 +28,22 @@ func New(filePath string) *Store {
 	return NewWithOptions(filePath, defaultLockTimeout)
 }
 
-// NewWithOptions returns a [Store] backed by a JSON file at filePath with lockTimeout.
+// NewWithOptions returns a [Store] backed by filePath (format auto-detected by extension) with lockTimeout.
 func NewWithOptions(filePath string, lockTimeout time.Duration) *Store {
-	return NewWithBackend(newJSONBackend(filePath, lockTimeout))
+	backend, err := NewBackend(filePath, FormatAuto, lockTimeout)
+	if err != nil {
+		backend = newJSONBackend(filePath, lockTimeout)
+	}
+	return NewWithBackend(backend)
+}
+
+// NewWithOptionsAndFormat returns a [Store] using the explicit format and lockTimeout.
+func NewWithOptionsAndFormat(filePath string, format Format, lockTimeout time.Duration) (*Store, error) {
+	backend, err := NewBackend(filePath, format, lockTimeout)
+	if err != nil {
+		return nil, err
+	}
+	return NewWithBackend(backend), nil
 }
 
 // NewWithBackend returns a [Store] using the provided [Backend].
@@ -123,6 +136,27 @@ func (s *Store) AddBatch(sigs []fingerprint.Signature) error {
 		return err
 	}
 	return s.Load()
+}
+
+// AddSkipExisting inserts non-conflicting signatures and returns added and skipped counts.
+func (s *Store) AddSkipExisting(sigs []fingerprint.Signature) (int, int, error) {
+	if len(sigs) == 0 {
+		return 0, 0, nil
+	}
+	if err := s.ensureFresh(); err != nil {
+		return 0, 0, err
+	}
+
+	added, skipped, err := s.backend.AddSkipExisting(context.Background(), sigs)
+	if err != nil {
+		return 0, 0, err
+	}
+	if added > 0 {
+		if loadErr := s.Load(); loadErr != nil {
+			return 0, 0, loadErr
+		}
+	}
+	return added, skipped, nil
 }
 
 // Remove deletes the signature with the given id and persists via the backend.

@@ -53,6 +53,7 @@ func TestValidate_InvalidCases(t *testing.T) {
 		mutate func(*Config)
 	}{
 		{"empty store", func(c *Config) { c.StorePath = "" }},
+		{"invalid store format", func(c *Config) { c.StoreFormat = "yaml" }},
 		{"empty ffmpeg", func(c *Config) { c.FFmpegPath = "" }},
 		{"empty fpcalc", func(c *Config) { c.FpcalcPath = "" }},
 		{"zero concurrency", func(c *Config) { c.MaxConcurrency = 0 }},

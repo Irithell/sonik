@@ -35,10 +35,14 @@ internal/errors/errors.go    Typed error catalog
 internal/audio/extractor.go  Single-pass ffmpeg PCM decode and fpcalc stdin pipe
 internal/audio/acoustics.go  Linear PCM s16le acoustic signal computation
 internal/fingerprint/        Sliding-window Hamming similarity matcher
-internal/store/backend.go      Store Backend interface
-internal/store/json_backend.go JSON backend with schema v2, file lock, and atomic persistence
-internal/store/lock_unix.go    Unix flock implementation (//go:build unix)
-internal/store/lock_windows.go Windows LockFileEx implementation (//go:build windows)
+internal/store/backend.go        Store Backend interface
+internal/store/format.go         Format selection (auto, json, jsonl, sqlite)
+internal/store/file_backend.go   Shared file lock, fresh read, atomic rename, os.Stat Changed
+internal/store/json_backend.go   JSON codec (schema v2)
+internal/store/jsonl_backend.go  JSONL line codec (bufio.Reader, no 64 KB cap)
+internal/store/sqlite_backend.go Pure-Go SQLite backend (modernc.org/sqlite, WAL, data_version)
+internal/store/lock_unix.go      Unix flock implementation (//go:build unix)
+internal/store/lock_windows.go   Windows LockFileEx implementation (//go:build windows)
 internal/store/store.go        sync.RWMutex in-memory cache with auto-reload delegating to Backend
 internal/engine/analyzer.go  Register, Analyze, List, and Remove orchestration
 ```
@@ -82,11 +86,13 @@ For each non-zero shift in semitones, `ffmpeg` decodes the input with the audio 
 
 ## Store File
 
-The store is a JSON file (`--store`, default `sonik-signatures.json`) that holds signatures. Each signature has the fields documented in [`register` Entry Fields](../README.md#register-entry-fields).
+`sonik` supports three store backends selected via `--store-format` (`auto|json|jsonl|sqlite`): `.jsonl` selects `jsonl`, `.db`/`.sqlite`/`.sqlite3` select `sqlite`, and `.json` or any other extension selects `json`.
 
-The top-level JSON object (schema version 2) contains two fields: `version` (`int`, currently 2) and `signatures` (array of signature objects). Legacy version 1 files (with or without `updated_at`) are still loaded and automatically upgraded to version 2 on the next write; files with `version` greater than 2 fail with `ERR_STORE_IO`.
+- **`json` (schema v2):** top-level object `{"version":2,"signatures":[...]}`; v1 stores auto-upgrade on first write, and `version > 2` fails with `ERR_STORE_IO`.
+- **`jsonl`:** one JSON signature object per line with no header line, read via `bufio.Reader` without a 64 KB cap; blank lines are skipped and malformed lines return `ERR_STORE_IO` citing the 1-based line number.
+- **`sqlite` (`modernc.org/sqlite`):** `signatures` and `meta` (`schema_version = 2`) tables with little-endian `uint32` `fingerprint` BLOBs, `PRAGMA journal_mode=WAL`, `PRAGMA busy_timeout` from `--lock-timeout-ms` (`60000` when 0), `db.SetMaxOpenConns(1)`, and `PRAGMA data_version` change detection. Opening a non-SQLite file as `sqlite` or a SQLite file as `json`/`jsonl` fails with `ERR_STORE_IO` without modifying the file.
 
-Writes (`register`, `remove`) acquire an exclusive non-blocking lock on `<store>.lock` (`syscall.Flock` on Unix, `LockFileEx` on Windows) bounded by `--lock-timeout-ms`, read the current file from disk, apply the mutation, write a temporary file, and atomically swap via `os.Rename` before releasing the lock. Readers never take the file lock; before every operation, `Store` calls `Changed` (`os.Stat` comparing `ModTime`, size, and `os.SameFile`) and reloads the cache automatically when another process updated the file.
+For file-backed stores (`json`, `jsonl`), writes acquire an exclusive non-blocking lock on `<store>.lock` (`syscall.Flock` on Unix, `LockFileEx` on Windows), read freshly from disk, write a temp file, and atomically swap via `os.Rename`, while `Changed` checks `os.Stat` (`ModTime`, size, `os.SameFile`). For `sqlite`, writes use `BEGIN IMMEDIATE` transactions (mapping `SQLITE_BUSY` after `busy_timeout` to `ERR_STORE_LOCKED`) and `Changed` compares `PRAGMA data_version`.
 
 ## Worker Protocol (`sonik worker`)
 

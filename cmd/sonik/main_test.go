@@ -24,6 +24,7 @@ import (
 	"github.com/Irithell/sonik/internal/config"
 	"github.com/Irithell/sonik/internal/engine"
 	serrors "github.com/Irithell/sonik/internal/errors"
+	"github.com/Irithell/sonik/internal/store"
 )
 
 type workerFakeExtractor struct{}
@@ -341,6 +342,17 @@ func TestBindCommonFlags_FlagsOverrideEnv(t *testing.T) {
 			check: func(t *testing.T, c config.Config) {
 				if c.DupThreshold != 0.92 {
 					t.Fatalf("expected 0.92, got %v", c.DupThreshold)
+				}
+			},
+		},
+		{
+			name:   "store-format",
+			envKey: "SONIK_STORE_FORMAT",
+			envVal: "json",
+			args:   []string{"--store-format", "sqlite"},
+			check: func(t *testing.T, c config.Config) {
+				if c.StoreFormat != "sqlite" {
+					t.Fatalf("expected sqlite, got %q", c.StoreFormat)
 				}
 			},
 		},
@@ -1371,5 +1383,94 @@ func TestWorkerLoop_RegisterIDPattern(t *testing.T) {
 	rawDefault, _ := json.Marshal(byID["default"].Data)
 	if !strings.Contains(string(rawDefault), "startup-y-original") {
 		t.Fatalf("expected startup pattern applied when id_pattern omitted, got %s", rawDefault)
+	}
+}
+
+func TestExportAndImportCLI(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "src.json")
+	jsonlOut := filepath.Join(dir, "exported.jsonl")
+	sqliteOut := filepath.Join(dir, "exported.db")
+	dstPath := filepath.Join(dir, "dst.json")
+
+	srcCfg := config.Default()
+	srcCfg.StorePath = srcPath
+	srcCfg.DupThreshold = 0
+	srcAnalyzer, err := engine.NewWithExtractor(srcCfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor src failed: %v", err)
+	}
+	defer srcAnalyzer.Close()
+
+	if _, err := srcAnalyzer.Register(context.Background(), engine.AudioSource{Data: []byte("a"), SourceName: "clip"}, "l1", engine.RegisterOptions{
+		PitchShiftsSemitones: []float64{-2, 0, 2},
+		IDPattern:            "{label}-{variant}",
+	}); err != nil {
+		t.Fatalf("Register failed: %v", err)
+	}
+
+	// Same path as --store -> ERR_INVALID_INPUT.
+	var out bytes.Buffer
+	if err := executeExportCLI(false, srcAnalyzer, &out, srcPath, store.FormatJSON, true); serrors.ExtractCode(err) != serrors.CodeInvalidInput {
+		t.Fatalf("expected ERR_INVALID_INPUT when --out equals --store, got %v", err)
+	}
+
+	// Export to jsonl and sqlite.
+	out.Reset()
+	if err := executeExportCLI(false, srcAnalyzer, &out, jsonlOut, store.FormatAuto, false); err != nil {
+		t.Fatalf("export jsonl failed: %v", err)
+	}
+	if !strings.Contains(out.String(), `"exported":3`) {
+		t.Fatalf("expected exported:3, got %s", out.String())
+	}
+
+	// Export again without --overwrite -> ERR_INVALID_INPUT.
+	if err := executeExportCLI(false, srcAnalyzer, &out, jsonlOut, store.FormatAuto, false); serrors.ExtractCode(err) != serrors.CodeInvalidInput {
+		t.Fatalf("expected ERR_INVALID_INPUT when --out exists without --overwrite, got %v", err)
+	}
+
+	out.Reset()
+	if err := executeExportCLI(false, srcAnalyzer, &out, sqliteOut, store.FormatSQLite, false); err != nil {
+		t.Fatalf("export sqlite failed: %v", err)
+	}
+
+	// Import into dstPath with one pre-existing conflicting ID.
+	dstCfg := config.Default()
+	dstCfg.StorePath = dstPath
+	dstCfg.DupThreshold = 0
+	dstAnalyzer, err := engine.NewWithExtractor(dstCfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor dst failed: %v", err)
+	}
+	defer dstAnalyzer.Close()
+
+	if _, err := dstAnalyzer.Register(context.Background(), engine.AudioSource{Data: []byte("b"), SourceName: "clip"}, "l1", engine.RegisterOptions{
+		PitchShiftsSemitones: []float64{0},
+		IDPattern:            "{label}-{variant}", // ID "l1-original" collides with sqliteOut
+	}); err != nil {
+		t.Fatalf("seed dst failed: %v", err)
+	}
+
+	// Missing --in -> ERR_INVALID_INPUT.
+	if err := executeImportCLI(false, dstAnalyzer, &out, filepath.Join(dir, "missing.db"), store.FormatAuto, "fail"); serrors.ExtractCode(err) != serrors.CodeInvalidInput {
+		t.Fatalf("expected ERR_INVALID_INPUT for missing --in, got %v", err)
+	}
+
+	// Default on-conflict=fail writes nothing and returns ERR_ID_CONFLICT.
+	if err := executeImportCLI(false, dstAnalyzer, &out, sqliteOut, store.FormatAuto, "fail"); serrors.ExtractCode(err) != serrors.CodeIDConflict {
+		t.Fatalf("expected ERR_ID_CONFLICT on import --on-conflict fail, got %v", err)
+	}
+	listedAfterFail, _ := dstAnalyzer.ListSignatures()
+	if len(listedAfterFail) != 1 {
+		t.Fatalf("expected 1 signature unchanged after failed import, got %d", len(listedAfterFail))
+	}
+
+	// on-conflict=skip imports the 2 non-conflicting variants and skips 1.
+	out.Reset()
+	if err := executeImportCLI(false, dstAnalyzer, &out, sqliteOut, store.FormatAuto, "skip"); err != nil {
+		t.Fatalf("import --on-conflict skip failed: %v", err)
+	}
+	if !strings.Contains(out.String(), `"imported":2,"skipped":1`) {
+		t.Fatalf("expected imported:2,skipped:1, got %s", out.String())
 	}
 }

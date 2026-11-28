@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -105,8 +106,12 @@ func NewWithExtractor(cfg config.Config, extractor audio.FeatureExtractor, logge
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 
-	s := store.NewWithOptions(cfg.StorePath, cfg.LockTimeout)
+	s, err := store.NewWithOptionsAndFormat(cfg.StorePath, store.Format(cfg.StoreFormat), cfg.LockTimeout)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.Load(); err != nil {
+		_ = s.Close()
 		return nil, err
 	}
 
@@ -403,6 +408,11 @@ func (a *Analyzer) ListSignatures() ([]fingerprint.Signature, error) {
 	return a.store.List()
 }
 
+// Close releases underlying store resources (such as SQLite connections).
+func (a *Analyzer) Close() error {
+	return a.store.Close()
+}
+
 // RemoveSignature deletes the signature with the given id.
 func (a *Analyzer) RemoveSignature(id string) error {
 	return a.store.Remove(id)
@@ -411,6 +421,167 @@ func (a *Analyzer) RemoveSignature(id string) error {
 // RemoveByLabel deletes all signatures matching label and returns their removed IDs.
 func (a *Analyzer) RemoveByLabel(label string) ([]string, error) {
 	return a.store.RemoveByLabel(label)
+}
+
+// Export writes all signatures from the store into outPath atomically using outFormat.
+func (a *Analyzer) Export(outPath string, outFormat store.Format, overwrite bool) (int, error) {
+	if strings.TrimSpace(outPath) == "" {
+		return 0, serrors.New(serrors.CodeInvalidInput, "export requires --out path")
+	}
+	if _, err := store.ParseFormat(string(outFormat)); err != nil {
+		return 0, err
+	}
+
+	absSrc, errSrc := filepath.Abs(a.cfg.StorePath)
+	absDst, errDst := filepath.Abs(outPath)
+	if errSrc == nil && errDst == nil && filepath.Clean(absSrc) == filepath.Clean(absDst) {
+		return 0, serrors.New(serrors.CodeInvalidInput, "--out must not be the same path as --store")
+	}
+
+	if !overwrite {
+		if _, err := os.Stat(outPath); err == nil {
+			return 0, serrors.New(serrors.CodeInvalidInput, fmt.Sprintf("export target %s already exists (pass --overwrite to replace)", outPath))
+		} else if !os.IsNotExist(err) {
+			return 0, serrors.Wrap(serrors.CodeStoreIO, "failed to stat export target", err)
+		}
+	}
+
+	sigs, err := a.store.List()
+	if err != nil {
+		return 0, err
+	}
+
+	resolvedFmt, err := store.ResolveFormat(outFormat, outPath)
+	if err != nil {
+		return 0, err
+	}
+
+	outDir := filepath.Dir(outPath)
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return 0, serrors.Wrap(serrors.CodeStoreIO, "failed to create export directory", err)
+	}
+	tmpFile, err := os.CreateTemp(outDir, ".sonik-export-*.tmp")
+	if err != nil {
+		return 0, serrors.Wrap(serrors.CodeStoreIO, "failed to create temporary export file", err)
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	// Remove empty temp file before backend writes so SQLite won't treat an empty placeholder specially.
+	_ = os.Remove(tmpPath)
+
+	cleanupTemp := func() {
+		_ = os.Remove(tmpPath)
+		_ = os.Remove(tmpPath + ".lock")
+		_ = os.Remove(tmpPath + "-wal")
+		_ = os.Remove(tmpPath + "-shm")
+	}
+
+	dstStore, err := store.NewWithOptionsAndFormat(tmpPath, resolvedFmt, a.cfg.LockTimeout)
+	if err != nil {
+		cleanupTemp()
+		return 0, err
+	}
+	if err := dstStore.Load(); err != nil {
+		_ = dstStore.Close()
+		cleanupTemp()
+		return 0, err
+	}
+	if len(sigs) > 0 {
+		if err := dstStore.AddBatch(sigs); err != nil {
+			_ = dstStore.Close()
+			cleanupTemp()
+			return 0, err
+		}
+	} else if resolvedFmt != store.FormatSQLite {
+		// Ensure non-SQLite empty stores still produce a valid empty file on disk.
+		if err := dstStore.AddBatch([]fingerprint.Signature{}); err != nil {
+			_ = dstStore.Close()
+			cleanupTemp()
+			return 0, err
+		}
+	}
+	if err := dstStore.Close(); err != nil {
+		cleanupTemp()
+		return 0, err
+	}
+
+	if _, statErr := os.Stat(tmpPath); os.IsNotExist(statErr) {
+		// Empty json/jsonl file when 0 signatures.
+		var empty []byte
+		if resolvedFmt == store.FormatJSON {
+			empty = []byte("{\n  \"version\": 2,\n  \"signatures\": []\n}")
+		}
+		if err := os.WriteFile(tmpPath, empty, 0o644); err != nil {
+			cleanupTemp()
+			return 0, serrors.Wrap(serrors.CodeStoreIO, "failed to write empty export file", err)
+		}
+	}
+
+	if err := store.RenameAtomic(tmpPath, outPath); err != nil {
+		cleanupTemp()
+		return 0, serrors.Wrap(serrors.CodeStoreIO, "failed to move export file into place", err)
+	}
+	_ = os.Remove(tmpPath + ".lock")
+	_ = os.Remove(tmpPath + "-wal")
+	_ = os.Remove(tmpPath + "-shm")
+	if resolvedFmt == store.FormatSQLite {
+		_ = os.Remove(outPath + "-wal")
+		_ = os.Remove(outPath + "-shm")
+	}
+
+	return len(sigs), nil
+}
+
+// Import reads signatures from inPath using inFormat and inserts them into the analyzer store.
+func (a *Analyzer) Import(inPath string, inFormat store.Format, onConflict string) (imported int, skipped int, err error) {
+	if strings.TrimSpace(inPath) == "" {
+		return 0, 0, serrors.New(serrors.CodeInvalidInput, "import requires --in path")
+	}
+	if _, err := store.ParseFormat(string(inFormat)); err != nil {
+		return 0, 0, err
+	}
+	switch onConflict {
+	case "", "fail":
+		onConflict = "fail"
+	case "skip":
+	default:
+		return 0, 0, serrors.New(serrors.CodeInvalidConfig, fmt.Sprintf("invalid --on-conflict value %q (must be fail or skip)", onConflict))
+	}
+
+	info, err := os.Stat(inPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, 0, serrors.New(serrors.CodeInvalidInput, fmt.Sprintf("import file %s does not exist", inPath))
+		}
+		return 0, 0, serrors.Wrap(serrors.CodeInvalidInput, "failed to stat import file", err)
+	}
+	if info.IsDir() {
+		return 0, 0, serrors.New(serrors.CodeInvalidInput, fmt.Sprintf("import path %s is a directory", inPath))
+	}
+
+	srcStore, err := store.NewWithOptionsAndFormat(inPath, inFormat, a.cfg.LockTimeout)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer srcStore.Close()
+	if err := srcStore.Load(); err != nil {
+		return 0, 0, err
+	}
+	sigs, err := srcStore.List()
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(sigs) == 0 {
+		return 0, 0, nil
+	}
+
+	if onConflict == "skip" {
+		return a.store.AddSkipExisting(sigs)
+	}
+	if err := a.store.AddBatch(sigs); err != nil {
+		return 0, 0, err
+	}
+	return len(sigs), 0, nil
 }
 
 func (a *Analyzer) scoreFeatures(features audio.Features, topK int, totalStart time.Time) (AnalysisResult, error) {
