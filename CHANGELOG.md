@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-28
+
 ### Added
 - `P3.5`: Read-only `sonik calibrate --positives <dir> --negatives <dir> [--recursive]` CLI command and `internal/audiofiles` helper package for distribution percentiles and optimal decision threshold search.
 - `P3.4`: Design note `docs/DESIGN_LOCAL_MATCHING.md` comparing `--tempo-shifts` (`P3.3`) against local sub-window matching using measured `json`/`sqlite` signature sizes and `P3.1` per-pair scan costs.
@@ -61,6 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configurable runtime limits (`--concurrency`, `--max-seconds`, `--max-bytes`, `--timeout-ms`, `--min-overlap`, `--silence-floor`, `--top-k`) and binary paths.
 - Standardized error catalog (`ERR_*`) and documentation (`README.md`, `ARCHITECTURE.md`, `ERROR_CODES.md`, `BENCHMARKS.md`).
 
-[Unreleased]: https://github.com/Irithell/sonik/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/Irithell/sonik/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Irithell/sonik/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Irithell/sonik/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Irithell/sonik/releases/tag/v0.1.0
