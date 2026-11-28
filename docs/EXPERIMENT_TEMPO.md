@@ -1,6 +1,6 @@
 # Tempo Sensitivity Experiment (`scripts/tempo_experiment.sh`)
 
-This guide explains how to measure Chromaprint similarity decay under time-stretching (`ffmpeg -filter:a atempo=...`) before deciding whether to enable tempo-shifted reference registration (`P3.3`) or local sub-window matching ([DESIGN_LOCAL_MATCHING.md](DESIGN_LOCAL_MATCHING.md)).
+This guide explains how to measure Chromaprint sensitivity under time-stretching (`ffmpeg -filter:a atempo=...`) before deciding whether to enable tempo-shifted reference registration (`P3.3`) or local sub-window matching ([DESIGN_LOCAL_MATCHING.md](DESIGN_LOCAL_MATCHING.md)).
 
 ## Purpose
 
@@ -13,44 +13,60 @@ Chromaprint sub-fingerprints sample roughly one frame every `~0.1238 s`. Because
 
 - `sonik` binary in `PATH` (or `./bin/sonik`, overridable via `--sonik <path>` or `SONIK_BIN`).
 - `ffmpeg` in `PATH`.
-- Standard POSIX shell tools (`awk`, `sed`, `mktemp`) — **no `jq` dependency**.
+- Standard POSIX/bash shell tools (`bash`, `awk`, `sed`, `find`, `mktemp`) — **no `jq` dependency**.
 
-## Usage
+## Modes and Usage
 
-```bash
-./scripts/tempo_experiment.sh [options] <reference-audio>
+Every rate is validated to be numeric inside `[0.5, 2.0]` (single-stage FFmpeg `atempo` range), and all temporary audio copies are removed via `trap` on exit.
+
+### 1. Corpus Calibration Mode (`--positives` + `--negatives`)
+
+Transforms copies of `--positives` at each tempo ratio with `atempo=<ratio>`, runs `sonik calibrate` against `--negatives` and the target `--store`, and prints one compact JSON line per ratio:
+
+```json
+{"ratio": <r>, "calibrate": <data object from sonik calibrate>}
 ```
 
-Options:
+Command:
 
-| Flag | Default | Description |
-| :--- | :--- | :--- |
-| `--ref <file>` | Positional `<audio>` | Reference audio file to register and probe |
-| `--rates "<list>"` | `0.80 0.85 0.90 0.95 1.00 1.05 1.10 1.15 1.25 1.50` | Space-separated `atempo` factors; each value must be numeric in `[0.5, 2.0]` |
-| `--pitch-shifts <csv>` | `0` | Semitone offsets registered for the reference |
-| `--min-overlap <n>` | `8` | Passed to both `sonik register` and `sonik analyze` |
-| `--sonik <path>` | `sonik` (fallback `./bin/sonik`) | Path to the `sonik` executable |
+```bash
+./scripts/tempo_experiment.sh \
+  --positives ./corpus/positives \
+  --negatives ./corpus/negatives \
+  --store ./signatures.json \
+  [--store ./extra.db] [--store-format auto|json|jsonl|sqlite] \
+  [--recursive] [--rates "0.85 0.95 1.00 1.05 1.15"] \
+  [--min-overlap 8] [--concurrency 4] [--sonik ./bin/sonik]
+```
 
-The script validates every rate in `[0.5, 2.0]`, registers the reference in an isolated temporary directory (`mktemp -d`), transforms copies with FFmpeg (`atempo`), runs `sonik analyze`, prints a table of `RATE`, `SIMILARITY`, `OVERLAP`, `SUFFICIENT`, and `VARIANT`, and deletes the temporary directory on exit via `trap`.
+Supported positive extensions match `sonik` directory discovery (`.ogg`, `.opus`, `.mp3`, `.wav`, `.flac`, `.m4a`, `.aac`, `.wma`, case-insensitive).
 
-## Synthetic Verification Results
+### 2. Single-Reference Probe Mode (`<audio>` / `--ref <audio>`)
 
-Tested locally with `ffmpeg` (`16 kHz` mono PCM WAV):
+When given a single reference audio file without `--positives`/`--negatives`, registers that single file in a temporary store and prints a summary table of `RATE`, `SIMILARITY`, `OVERLAP`, `SUFFICIENT`, and `VARIANT`:
 
-1. **Constant `440 Hz` sine wave (`sine=frequency=440:duration=8`):**
-   Every frame produces identical chroma content, so similarity remains `1` (`overlap_frames = 8`) across `0.80x`–`1.25x`. Constant tones therefore test script plumbing only, not frame drift.
-2. **Linear frequency sweep (`aevalsrc=0.5*sin(2*PI*(220+60*t)*t):d=10:s=16000`):**
+```bash
+./scripts/tempo_experiment.sh [--ref] ./reference.ogg [--rates "0.85 0.95 1.00 1.05 1.15"] [--pitch-shifts 0] [--min-overlap 8]
+```
+
+## Synthetic Script-Validation Output
+
+> **Note:** The numbers below were measured on synthetic `ffmpeg` frequency-sweep waveforms (`aevalsrc`) strictly to validate `scripts/tempo_experiment.sh` plumbing, JSON formatting, and FFmpeg `atempo` invocations. They are **not** real validation corpus results; run corpus calibration mode against your labeled dataset to determine operational thresholds.
+
+Corpus mode validation (`2` synthetic positives, `2` synthetic negatives, `--rates "0.85 1.00 1.15"`):
+
+```json
+{"ratio": 0.85, "calibrate": {"positives":{"count":2,"insufficient_fingerprint":0,"min":0.8374,"p05":0.8374,"p50":0.8374,"p95":0.9613,"max":0.9613},"negatives":{"count":2,"insufficient_fingerprint":0,"min":0.6213,"p05":0.6213,"p50":0.6213,"p95":0.9455,"max":0.9455},"suggested_threshold":0.96,"at_suggested":{"true_positives":1,"false_negatives":1,"true_negatives":2,"false_positives":0}}}
+{"ratio": 1.00, "calibrate": {"positives":{"count":2,"insufficient_fingerprint":0,"min":1,"p05":1,"p50":1,"p95":1,"max":1},"negatives":{"count":2,"insufficient_fingerprint":0,"min":0.6213,"p05":0.6213,"p50":0.6213,"p95":0.9455,"max":0.9455},"suggested_threshold":1,"at_suggested":{"true_positives":2,"false_negatives":0,"true_negatives":2,"false_positives":0}}}
+{"ratio": 1.15, "calibrate": {"positives":{"count":2,"insufficient_fingerprint":0,"min":0.8157,"p05":0.8157,"p50":0.8157,"p95":0.9279,"max":0.9279},"negatives":{"count":2,"insufficient_fingerprint":0,"min":0.6213,"p05":0.6213,"p50":0.6213,"p95":0.9455,"max":0.9455},"suggested_threshold":0.81,"at_suggested":{"true_positives":2,"false_negatives":0,"true_negatives":1,"false_positives":1}}}
+```
+
+Single-probe mode validation on a `10 s` synthetic frequency sweep (`aevalsrc=0.5*sin(2*PI*(220+60*t)*t):d=10:s=16000`):
 
 ```text
 RATE     SIMILARITY   OVERLAP        SUFFICIENT   VARIANT
 ----     ----------   -------        ----------   -------
-0.80     0.7442       59             true         original
-0.90     0.8623       59             true         original
-0.95     0.9137       59             true         original
+0.85     0.8067       59             true         original
 1.00     1            59             true         original
-1.05     0.9125       55             true         original
-1.10     0.8678       52             true         original
-1.25     0.7587       43             true         original
+1.15     0.8157       49             true         original
 ```
-
-In this 10 s synthetic sweep, similarity stays above `0.85` for `0.90x`–`1.10x`, and drops into the weak/ambiguous `0.74`–`0.76` band at `0.80x` and `1.25x`. Run the script on your own positive corpus and compare against your `sonik calibrate` negative baseline before adopting extra variants.
