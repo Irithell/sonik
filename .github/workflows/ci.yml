@@ -37,6 +37,12 @@ jobs:
       - name: Run race detector tests
         run: go test -race ./...
 
+      - name: Smoke test benchmarks
+        run: go test -run '^$' -bench . -benchtime 1x ./internal/fingerprint ./internal/engine
+
+      - name: Validate shell scripts syntax
+        run: bash -n scripts/*.sh install.sh
+
       - name: Build binary (CGO disabled)
         run: CGO_ENABLED=0 go build ./...
 
