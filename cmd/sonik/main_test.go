@@ -1618,3 +1618,110 @@ func TestExportSQLite_CheckpointNoWALSHMAndReopens(t *testing.T) {
 		t.Fatalf("expected 3 signatures in reopened DB, got len=%d err=%v", len(items), err)
 	}
 }
+
+func TestDoctorCLI_InspectsMultipleStoresWithoutCreatingMissingFiles(t *testing.T) {
+	dir := t.TempDir()
+	fakeBinDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(fakeBinDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll fakeBinDir failed: %v", err)
+	}
+	makeStub := func(name string) string {
+		if runtime.GOOS == "windows" {
+			name += ".bat"
+		}
+		p := filepath.Join(fakeBinDir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatalf("WriteFile stub failed: %v", err)
+		}
+		return p
+	}
+	ff := makeStub("ffmpeg")
+	fp := makeStub("fpcalc")
+
+	jsonPath := filepath.Join(dir, "a.json")
+	jsonlPath := filepath.Join(dir, "b.jsonl")
+	sqlitePath := filepath.Join(dir, "c.db")
+	missingPath := filepath.Join(dir, "missing.db")
+
+	seed := func(path string, fmt store.Format, n int) {
+		s, err := store.NewWithOptionsAndFormat(path, fmt, time.Second)
+		if err != nil {
+			t.Fatalf("NewWithOptionsAndFormat failed: %v", err)
+		}
+		defer s.Close()
+		var sigs []engine.AudioSource
+		_ = sigs
+		for i := 0; i < n; i++ {
+			cfg := config.Default()
+			cfg.Stores = config.SingleStore(path)
+			cfg.DupThreshold = 0
+			an, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+			if err != nil {
+				t.Fatalf("NewWithExtractor failed: %v", err)
+			}
+			_, err = an.Register(context.Background(), engine.AudioSource{Data: []byte("audio"), SourceName: "x"}, fmtLabel(i), engine.RegisterOptions{})
+			_ = an.Close()
+			if err != nil {
+				t.Fatalf("Register failed: %v", err)
+			}
+		}
+	}
+	seed(jsonPath, store.FormatJSON, 2)
+	seed(jsonlPath, store.FormatJSONL, 1)
+	seed(sqlitePath, store.FormatSQLite, 3)
+
+	cfg := config.Default()
+	cfg.FFmpegPath = ff
+	cfg.FpcalcPath = fp
+	cfg.Stores = []config.StoreSpec{
+		{Name: "j", Path: jsonPath},
+		{Name: "jl", Path: jsonlPath},
+		{Name: "sq", Path: sqlitePath},
+		{Name: "miss", Path: missingPath},
+	}
+
+	var out bytes.Buffer
+	if err := executeDoctorCLI(&cfg, &out); err != nil {
+		t.Fatalf("executeDoctorCLI failed: %v", err)
+	}
+	if _, err := os.Stat(missingPath); !os.IsNotExist(err) {
+		t.Fatalf("doctor must not create missing store file %s", missingPath)
+	}
+
+	var parsed struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Stores []struct {
+				Name          string `json:"name"`
+				Format        string `json:"format"`
+				Exists        bool   `json:"exists"`
+				Readable      bool   `json:"readable"`
+				SchemaVersion *int   `json:"schema_version"`
+				Signatures    int    `json:"signatures"`
+			} `json:"stores"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil {
+		t.Fatalf("invalid doctor JSON %q: %v", out.String(), err)
+	}
+	if !parsed.OK || len(parsed.Data.Stores) != 4 {
+		t.Fatalf("unexpected doctor response: %+v", parsed)
+	}
+	got := parsed.Data.Stores
+	if got[0].Format != "json" || !got[0].Exists || !got[0].Readable || got[0].SchemaVersion == nil || *got[0].SchemaVersion != 2 || got[0].Signatures != 2 {
+		t.Fatalf("unexpected json doctor entry: %+v", got[0])
+	}
+	if got[1].Format != "jsonl" || !got[1].Exists || !got[1].Readable || got[1].Signatures != 1 {
+		t.Fatalf("unexpected jsonl doctor entry: %+v", got[1])
+	}
+	if got[2].Format != "sqlite" || !got[2].Exists || !got[2].Readable || got[2].SchemaVersion == nil || *got[2].SchemaVersion != 2 || got[2].Signatures != 3 {
+		t.Fatalf("unexpected sqlite doctor entry: %+v", got[2])
+	}
+	if got[3].Format != "sqlite" || got[3].Exists || got[3].Readable || got[3].Signatures != 0 {
+		t.Fatalf("unexpected missing store doctor entry: %+v", got[3])
+	}
+}
+
+func fmtLabel(i int) string {
+	return fmt.Sprintf("lbl-%d", i)
+}

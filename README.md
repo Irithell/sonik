@@ -153,10 +153,13 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o bin/sonik-windows-amd64.exe 
 ### Synopsis
 
 ```text
-sonik register [flags] --label <name> [--pitch-shifts -2,0,2] <file | ->
+sonik register [flags] --label <name> [--pitch-shifts -2,0,2] [--id-pattern <pattern>] <file | ->
 sonik analyze  [flags] <file | ->
 sonik list     [flags]
-sonik remove   [flags] --id <id>
+sonik remove   [flags] (--id <id> | --label <name>)
+sonik export   [flags] --out <path> [--out-format auto|json|jsonl|sqlite] [--overwrite]
+sonik import   [flags] --in <path> [--in-format auto|json|jsonl|sqlite] [--on-conflict fail|skip]
+sonik compare  [flags] --a <path> --b <path> [--threshold 0.85] [--min-overlap <n>]
 sonik worker   [flags]
 sonik doctor   [flags]
 sonik update

@@ -53,7 +53,7 @@ In CLI mode an error makes the process exit with a non-zero status. In worker mo
 | `ERR_STORE_IO` | Storage | Store file read, marshal, or atomic rename failed | Check that the directory of the `--store` path is writable and has free space, and that the store file is valid JSON. |
 | `ERR_STORE_LOCKED` | Storage | The store lock was not acquired within `--lock-timeout-ms` | Check for another `sonik` process holding the store; raise `--lock-timeout-ms`. |
 | `ERR_SIGNATURE_NOT_FOUND` | Storage | Signature ID is not present in the store | Get valid ids with `sonik list`. `remove` takes a signature `id`, not a label. |
-| `ERR_ID_CONFLICT` | Storage | Expanded signature ID already exists in the store or collides across variants in one `register` call | Add `{variant}` or `{rand}` to `--id-pattern`, or remove the conflicting signature first. |
+| `ERR_ID_CONFLICT` | Storage | Expanded signature ID already exists in the store, collides across variants in one `register` call, or conflicts during `import --on-conflict fail` | Add `{variant}` or `{rand}` to `--id-pattern`, use `--on-conflict skip` for `import`, or remove the conflicting signature first. |
 
 ## Notes on Short Audio
 

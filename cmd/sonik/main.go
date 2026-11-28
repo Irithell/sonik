@@ -277,26 +277,58 @@ func runDoctor(cfg *config.Config, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid doctor flags", err)
 	}
+	if err := cfg.Validate(); err != nil {
+		return serrors.Wrap(serrors.CodeInvalidConfig, "invalid configuration", err)
+	}
+	return executeDoctorCLI(cfg, os.Stdout)
+}
 
+func executeDoctorCLI(cfg *config.Config, out io.Writer) error {
 	ffmpegPath, ffmpegErr := exec.LookPath(cfg.FFmpegPath)
 	fpcalcPath, fpcalcErr := exec.LookPath(cfg.FpcalcPath)
 
 	storeWritable := true
+	storesOK := true
 	storePaths := make([]string, len(cfg.Stores))
+	storeChecks := make([]map[string]any, 0, len(cfg.Stores))
 	for i, sp := range cfg.Stores {
 		storePaths[i] = sp.Path
 		storeDir := filepath.Dir(sp.Path)
+		dirWritable := true
 		if err := os.MkdirAll(storeDir, 0o755); err != nil {
+			dirWritable = false
 			storeWritable = false
 		} else if tmp, err := os.CreateTemp(storeDir, ".sonik-doctor-*"); err != nil {
+			dirWritable = false
 			storeWritable = false
 		} else {
 			_ = tmp.Close()
 			_ = os.Remove(tmp.Name())
 		}
+
+		insp := store.InspectReadOnly(sp.Path, store.Format(cfg.StoreFormat))
+		if insp.Exists && !insp.Readable {
+			storesOK = false
+		}
+		entry := map[string]any{
+			"name":       sp.Name,
+			"path":       sp.Path,
+			"writable":   dirWritable,
+			"format":     string(insp.Format),
+			"exists":     insp.Exists,
+			"readable":   insp.Readable,
+			"signatures": insp.Signatures,
+		}
+		if insp.SchemaVersion != nil {
+			entry["schema_version"] = *insp.SchemaVersion
+		}
+		if insp.Error != "" {
+			entry["error"] = insp.Error
+		}
+		storeChecks = append(storeChecks, entry)
 	}
 
-	ok := ffmpegErr == nil && fpcalcErr == nil && storeWritable
+	ok := ffmpegErr == nil && fpcalcErr == nil && storeWritable && storesOK
 	primaryStore := ""
 	if len(storePaths) > 0 {
 		primaryStore = storePaths[0]
@@ -312,13 +344,14 @@ func runDoctor(cfg *config.Config, args []string) error {
 		"store_path":     primaryStore,
 		"store_paths":    storePaths,
 		"store_writable": storeWritable,
+		"stores":         storeChecks,
 	}
 
 	if !ok {
-		return serrors.New(serrors.CodeDependencyMissing, fmt.Sprintf("doctor check failed: ffmpeg_found=%v fpcalc_found=%v store_writable=%v", ffmpegErr == nil, fpcalcErr == nil, storeWritable))
+		return serrors.New(serrors.CodeDependencyMissing, fmt.Sprintf("doctor check failed: ffmpeg_found=%v fpcalc_found=%v store_writable=%v stores_ok=%v", ffmpegErr == nil, fpcalcErr == nil, storeWritable, storesOK))
 	}
 
-	writeJSON(os.Stdout, cliResponse{OK: true, Data: data}, cfg.Pretty)
+	writeJSON(out, cliResponse{OK: true, Data: data}, cfg.Pretty)
 	return nil
 }
 
