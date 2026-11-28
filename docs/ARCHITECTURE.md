@@ -64,7 +64,7 @@ The `-t` option is omitted when `--max-seconds` is 0.
 
 `register` creates one signature for each value in the pitch shift list (`--pitch-shifts` on the CLI, `pitch_shifts` in the worker). The value `0` creates the `original` variant. Registration fails with `ERR_FINGERPRINT_TOO_SHORT` when the extracted frames are fewer than `--min-overlap`. The new signatures are written to the store with the atomic persistence described in [Algorithmic Details](#algorithmic-details), item 5.
 
-**TODO (maintainer):** describe how pitch-shifted variants are generated.
+For each non-zero shift in semitones, `ffmpeg` decodes the input with the audio filter `asetrate=48000*factor,aresample=48000,atempo=1/factor` (where `factor = 2^(semitones/12)`), transposing pitch while preserving duration, and pipes the resulting 16 kHz mono `s16le` PCM to `fpcalc`.
 
 ## Algorithmic Details
 
@@ -80,7 +80,7 @@ The `-t` option is omitted when `--max-seconds` is 0.
 
 The store is a JSON file (`--store`, default `sonik-signatures.json`) that holds signatures. Each signature has the fields documented in [`register` Entry Fields](../README.md#register-entry-fields).
 
-**TODO (maintainer):** document the top-level layout of the store file and whether several `sonik` processes may use the same store file at the same time.
+The top-level JSON object contains three fields: `version` (`int`, currently 1), `updated_at` (UTC RFC 3339 timestamp), and `signatures` (array of signature objects). Because each `Store` instance caches signatures in memory and overwrites the file via `os.Rename`, sharing one store file across multiple concurrent `sonik` processes is not supported; run a single `sonik worker` process per store file when concurrent writes occur.
 
 ## Worker Protocol (`sonik worker`)
 

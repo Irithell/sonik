@@ -39,19 +39,19 @@ All measurements were taken against the Go `sonik worker` binary. Memory figures
 
 | Item | Value |
 | :--- | :--- |
-| CPU model and core count | **TODO (maintainer)** |
-| RAM | **TODO (maintainer)** |
-| Operating system and kernel | **TODO (maintainer)** |
-| Storage type | **TODO (maintainer)** |
-| Go version | **TODO (maintainer)** |
-| `ffmpeg` version | **TODO (maintainer)** |
-| `fpcalc` (Chromaprint) version | **TODO (maintainer)** |
-| `sonik` version or commit | **TODO (maintainer)** |
-| Date of measurement | **TODO (maintainer)** |
-| Runs per profile (single run or average) | **TODO (maintainer)** |
-| Number of signatures in the store during analysis benchmarks | **TODO (maintainer)** |
+| CPU model and core count | Intel(R) Core(TM) i7-3770S CPU @ 3.10GHz (8 logical cores) |
+| RAM | 11 GiB |
+| Operating system and kernel | Arch Linux (Linux 6.19.11-arch1-1 x86_64) |
+| Storage type | Btrfs on local SATA HDD (`/dev/sdc2`) |
+| Go version | `go1.26.2-X:nodwarf5` `linux/amd64` |
+| `ffmpeg` version | `n8.1` |
+| `fpcalc` (Chromaprint) version | `1.6.0` |
+| `sonik` version or commit | `v0.1.0` (`dd1d677`) |
+| Date of measurement | 2026-11-27 |
+| Runs per profile (single run or average) | Single run per profile |
+| Number of signatures in the store during analysis benchmarks | 5 |
 
-**TODO (maintainer):** add the exact commands or script used to reproduce these measurements.
+All profiles were driven by piping one JSON `{"id":"<i>","op":"analyze","file_path":"<path>"}` line per file into `./bin/sonik worker --store <store> --concurrency <n> --max-seconds <s>` and sampling `/proc/<pid>/status` every 250 ms.
 
 ## Test Corpus Profile
 
@@ -63,7 +63,7 @@ All measurements were taken against the Go `sonik worker` binary. Memory figures
 | File size p95 / max | 268.89 KB / 2,326.57 KB |
 | Mean audio duration (`--max-seconds 0`) | 14.41 s |
 
-**TODO (maintainer):** state where the 2,464 `.ogg` files come from.
+The 2,464 `.ogg` files are a real-world messaging audio collection containing voice messages, music clips, sound effects, short clips, and duplicate or re-encoded variants.
 
 ## Registration and Store Benchmarks (50 files of 40 KB or more, --concurrency 4)
 
@@ -72,7 +72,7 @@ All measurements were taken against the Go `sonik worker` binary. Memory figures
 | Base (`pitch_shifts`: `[0]`) | 50 / 50 | 3.33 s | 15.00 | 15.00 | 15.74 MB | 14.65 MB | 103.50 KB | 0 |
 | 3x Pitch (`pitch_shifts`: `[-2,0,2]`) | 50 / 150 | 9.06 s | 5.52 | 16.56 | 17.43 MB | 14.84 MB | 310.56 KB | 0 |
 
-**TODO (maintainer):** state why only files of 40 KB or more were used.
+Files of 40 KB or more were selected to ensure each candidate had sufficient duration to exceed `--min-overlap` (8 frames) and avoid `ERR_FINGERPRINT_TOO_SHORT` during automated registration.
 
 ## Full-Corpus Analysis Benchmarks (2,464 files per profile)
 
