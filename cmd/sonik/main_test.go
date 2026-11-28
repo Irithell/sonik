@@ -1438,35 +1438,45 @@ func TestWorkerLoop_MultiStoreRoutingAndSubset(t *testing.T) {
 	defer analyzer.Close()
 
 	b64 := base64.StdEncoding.EncodeToString([]byte("audio"))
-	input := strings.Join([]string{
-		fmt.Sprintf(`{"id":"r1","op":"register","store":"alpha","audio_base64":%q,"label":"in-alpha","id_pattern":"a1"}`, b64),
-		fmt.Sprintf(`{"id":"r2","op":"register","store":"beta","audio_base64":%q,"label":"in-beta","id_pattern":"b1"}`, b64),
-		fmt.Sprintf(`{"id":"r-nostore","op":"register","audio_base64":%q,"label":"fail"}`, b64),
-		`{"id":"l-beta","op":"list","stores":["beta"]}`,
-		`{"id":"l-unknown","op":"list","stores":["nope"]}`,
-		`{"id":"a-alpha","op":"analyze","file_path":"q.ogg","stores":["alpha"]}`,
-		`{"id":"a-unknown","op":"analyze","file_path":"q.ogg","stores":["nope"]}`,
-		`{"id":"rm-nostore","op":"remove","signature_id":"a1"}`,
-		`{"id":"rm-alpha","op":"remove","store":"alpha","signature_id":"a1"}`,
-	}, "\n") + "\n"
-
-	var out bytes.Buffer
-	code, err := runWorkerLoop(context.Background(), nil, nil, strings.NewReader(input), &out, analyzer, workerLoopOptions{
-		maxConcurrency:  1, // serial to guarantee r1/r2 finish before list/analyze/remove
-		maxInputBytes:   cfg.MaxInputBytes,
-		shutdownTimeout: cfg.ShutdownTimeout,
-	})
-	if err != nil || code != 0 {
-		t.Fatalf("runWorkerLoop failed: code=%d err=%v", code, err)
+	// Run sequential worker phases so register commits before list/analyze,
+	// and analyze completes before remove (worker lines within one batch run concurrently).
+	batches := []string{
+		strings.Join([]string{
+			fmt.Sprintf(`{"id":"r1","op":"register","store":"alpha","audio_base64":%q,"label":"in-alpha","id_pattern":"a1"}`, b64),
+			fmt.Sprintf(`{"id":"r2","op":"register","store":"beta","audio_base64":%q,"label":"in-beta","id_pattern":"b1"}`, b64),
+			fmt.Sprintf(`{"id":"r-nostore","op":"register","audio_base64":%q,"label":"fail"}`, b64),
+		}, "\n") + "\n",
+		strings.Join([]string{
+			`{"id":"l-beta","op":"list","stores":["beta"]}`,
+			`{"id":"l-unknown","op":"list","stores":["nope"]}`,
+			`{"id":"a-alpha","op":"analyze","file_path":"q.ogg","stores":["alpha"]}`,
+			`{"id":"a-unknown","op":"analyze","file_path":"q.ogg","stores":["nope"]}`,
+			`{"id":"rm-nostore","op":"remove","signature_id":"a1"}`,
+		}, "\n") + "\n",
+		`{"id":"rm-alpha","op":"remove","store":"alpha","signature_id":"a1"}` + "\n",
 	}
 
 	byID := make(map[string]workerResponse)
-	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
-		var r workerResponse
-		if err := json.Unmarshal([]byte(line), &r); err != nil {
-			t.Fatalf("invalid JSON %q: %v", line, err)
+	for _, batch := range batches {
+		var out bytes.Buffer
+		code, err := runWorkerLoop(context.Background(), nil, nil, strings.NewReader(batch), &out, analyzer, workerLoopOptions{
+			maxConcurrency:  cfg.MaxConcurrency,
+			maxInputBytes:   cfg.MaxInputBytes,
+			shutdownTimeout: cfg.ShutdownTimeout,
+		})
+		if err != nil || code != 0 {
+			t.Fatalf("runWorkerLoop failed: code=%d err=%v", code, err)
 		}
-		byID[r.ID] = r
+		for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+			if line == "" {
+				continue
+			}
+			var r workerResponse
+			if err := json.Unmarshal([]byte(line), &r); err != nil {
+				t.Fatalf("invalid JSON %q: %v", line, err)
+			}
+			byID[r.ID] = r
+		}
 	}
 
 	if !byID["r1"].OK || !byID["r2"].OK || !byID["rm-alpha"].OK {
