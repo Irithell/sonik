@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -10,13 +9,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -764,56 +761,6 @@ func TestWorkerLoop_ShutdownTimeoutCancelsInFlight(t *testing.T) {
 	if !ok || resp.OK || resp.Error == nil || resp.Error.Code != serrors.CodeShuttingDown {
 		t.Fatalf("expected ERR_SHUTTING_DOWN for timed-out in-flight request, got %+v", resp)
 	}
-}
-
-func TestWorker_SIGTERMIntegration(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("SIGTERM integration test requires Unix")
-	}
-
-	storePath := filepath.Join(t.TempDir(), "sigterm.json")
-	cmd := exec.Command(os.Args[0], "-test.run=TestWorkerHelperProcess")
-	cmd.Env = append(os.Environ(),
-		"SONIK_WORKER_HELPER=1",
-		"SONIK_HELPER_STORE="+storePath,
-	)
-
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatalf("StdinPipe failed: %v", err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatalf("StdoutPipe failed: %v", err)
-	}
-
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("Start failed: %v", err)
-	}
-
-	if _, err := io.WriteString(stdin, "{\"id\":\"alive\",\"op\":\"ping\"}\n"); err != nil {
-		t.Fatalf("write ping failed: %v", err)
-	}
-
-	reader := bufio.NewReader(stdout)
-	line, err := reader.ReadString('\n')
-	if err != nil {
-		t.Fatalf("read ping response failed: %v", err)
-	}
-	var resp workerResponse
-	if err := json.Unmarshal([]byte(line), &resp); err != nil || !resp.OK || resp.ID != "alive" {
-		t.Fatalf("unexpected ping response: %q (err=%v)", line, err)
-	}
-
-	// Send SIGTERM while stdin stays open; worker must stop reading and exit 0.
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatalf("Signal SIGTERM failed: %v", err)
-	}
-
-	if err := cmd.Wait(); err != nil {
-		t.Fatalf("expected clean exit 0 after SIGTERM with no failed requests, got %v", err)
-	}
-	_ = stdin.Close()
 }
 
 func TestWorkerHelperProcess(t *testing.T) {

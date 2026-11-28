@@ -142,7 +142,7 @@ func TestNew_NegativeLockTimeoutReturnsErrInvalidConfig(t *testing.T) {
 }
 
 func TestSourceNameFromPath_AndRegisterFromBytes(t *testing.T) {
-	if got := SourceNameFromPath("/tmp/dir/my-sound.ogg"); got != "my-sound" {
+	if got := SourceNameFromPath(filepath.Join("tmp", "dir", "my-sound.ogg")); got != "my-sound" {
 		t.Fatalf("expected my-sound, got %q", got)
 	}
 	if got := SourceNameFromPath("plain"); got != "plain" {
