@@ -79,6 +79,7 @@ BAD_HASH="0000000000000000000000000000000000000000000000000000000000000000"
 printf '%s  %s\n' "$GOOD_HASH" "$ASSET" > "${FIXTURES}/checksums.good.sha256"
 printf '%s  %s\n' "$BAD_HASH" "$ASSET" > "${FIXTURES}/checksums.bad.sha256"
 printf '%s  %s\n' "$GOOD_HASH" "sonik-other-arch" > "${FIXTURES}/checksums.missing-asset.sha256"
+printf '%s  %s\n%s  %s\n' "$GOOD_HASH" "$ASSET" "$GOOD_HASH" "$ASSET" > "${FIXTURES}/checksums.duplicate.sha256"
 : > "${FIXTURES}/checksums.empty.sha256"
 
 cat > "${BIN_STUB}/curl" <<'EOF'
@@ -137,8 +138,10 @@ assert_dir_empty() {
 }
 
 run_valid_case() {
-  shell_bin="$1"
-  case_dir="${work_dir}/valid-${shell_bin}"
+  label="$1"
+  shell_bin="$2"
+  checksum_file="$3"
+  case_dir="${work_dir}/${label}-${shell_bin}"
   inst_dir="${case_dir}/bin"
   priv_tmp="${case_dir}/tmp"
   mkdir -p "$inst_dir" "$priv_tmp"
@@ -148,7 +151,7 @@ run_valid_case() {
   SONIK_INSTALL_DIR="$inst_dir" \
   PATH="${BIN_STUB}:${PATH}" \
   STUB_BIN_FILE="${FIXTURES}/${ASSET}" \
-  STUB_CHECKSUMS_FILE="${FIXTURES}/checksums.good.sha256" \
+  STUB_CHECKSUMS_FILE="$checksum_file" \
   STUB_FAIL_BIN=0 \
   STUB_FAIL_CHECKSUMS=0 \
   "$shell_bin" "$TARGET_ABS" >"${case_dir}/stdout" 2>"${case_dir}/stderr"
@@ -156,27 +159,27 @@ run_valid_case() {
   set -e
 
   if [ "$rc" -ne 0 ]; then
-    printf 'FAIL [valid/%s]: expected exit 0, got %d; stderr:\n%s\n' "$shell_bin" "$rc" "$(cat "${case_dir}/stderr")" >&2
+    printf 'FAIL [%s/%s]: expected exit 0, got %d; stderr:\n%s\n' "$label" "$shell_bin" "$rc" "$(cat "${case_dir}/stderr")" >&2
     return 1
   fi
   if [ -s "${case_dir}/stderr" ]; then
-    printf 'FAIL [valid/%s]: expected empty stderr, got:\n%s\n' "$shell_bin" "$(cat "${case_dir}/stderr")" >&2
+    printf 'FAIL [%s/%s]: expected empty stderr, got:\n%s\n' "$label" "$shell_bin" "$(cat "${case_dir}/stderr")" >&2
     return 1
   fi
   if [ ! -x "${inst_dir}/sonik" ]; then
-    printf 'FAIL [valid/%s]: %s/sonik is missing or not executable\n' "$shell_bin" "$inst_dir" >&2
+    printf 'FAIL [%s/%s]: %s/sonik is missing or not executable\n' "$label" "$shell_bin" "$inst_dir" >&2
     return 1
   fi
   ver_out="$("${inst_dir}/sonik" version)"
   case "$ver_out" in
     *'v0.0.0-stub'*) ;;
     *)
-      printf 'FAIL [valid/%s]: unexpected stub version output: %s\n' "$shell_bin" "$ver_out" >&2
+      printf 'FAIL [%s/%s]: unexpected stub version output: %s\n' "$label" "$shell_bin" "$ver_out" >&2
       return 1
       ;;
   esac
-  assert_dir_empty "$priv_tmp" "valid/${shell_bin}"
-  printf 'PASS [valid/%s]: exit=0 empty_stderr=true cleaned_tmpdir=true\n' "$shell_bin"
+  assert_dir_empty "$priv_tmp" "${label}/${shell_bin}"
+  printf 'PASS [%s/%s]: exit=0 empty_stderr=true cleaned_tmpdir=true\n' "$label" "$shell_bin"
 }
 
 run_failure_case() {
@@ -185,6 +188,7 @@ run_failure_case() {
   checksum_file="$3"
   fail_bin="$4"
   fail_checksums="$5"
+  expected_err="$6"
 
   case_dir="${work_dir}/${label}-${shell_bin}"
   inst_dir="${case_dir}/bin"
@@ -211,6 +215,10 @@ run_failure_case() {
     printf 'FAIL [%s/%s]: unexpected binary installed on failure\n' "$label" "$shell_bin" >&2
     return 1
   fi
+  if [ -n "$expected_err" ] && ! grep -q "$expected_err" "${case_dir}/stderr"; then
+    printf 'FAIL [%s/%s]: expected stderr containing %s, got:\n%s\n' "$label" "$shell_bin" "$expected_err" "$(cat "${case_dir}/stderr")" >&2
+    return 1
+  fi
   assert_dir_empty "$priv_tmp" "${label}/${shell_bin}"
   printf 'PASS [%s/%s]: exit=%d no_binary=true cleaned_tmpdir=true\n' "$label" "$shell_bin" "$rc"
 }
@@ -221,10 +229,11 @@ if command -v dash >/dev/null 2>&1; then
 fi
 
 for s in $SHELLS; do
-  run_valid_case "$s"
-  run_failure_case "bad-checksum" "$s" "${FIXTURES}/checksums.bad.sha256" 0 0
-  run_failure_case "missing-asset-checksum" "$s" "${FIXTURES}/checksums.missing-asset.sha256" 0 0
-  run_failure_case "empty-checksums" "$s" "${FIXTURES}/checksums.empty.sha256" 0 0
-  run_failure_case "curl-fail-binary" "$s" "${FIXTURES}/checksums.good.sha256" 1 0
-  run_failure_case "curl-fail-checksums" "$s" "${FIXTURES}/checksums.good.sha256" 0 1
+  run_valid_case "valid" "$s" "${FIXTURES}/checksums.good.sha256"
+  run_valid_case "duplicate-checksum-lines" "$s" "${FIXTURES}/checksums.duplicate.sha256"
+  run_failure_case "bad-checksum" "$s" "${FIXTURES}/checksums.bad.sha256" 0 0 "Checksum mismatch"
+  run_failure_case "missing-asset-checksum" "$s" "${FIXTURES}/checksums.missing-asset.sha256" 0 0 "Checksum entry not found"
+  run_failure_case "empty-checksums" "$s" "${FIXTURES}/checksums.empty.sha256" 0 0 "Checksum entry not found"
+  run_failure_case "curl-fail-binary" "$s" "${FIXTURES}/checksums.good.sha256" 1 0 ""
+  run_failure_case "curl-fail-checksums" "$s" "${FIXTURES}/checksums.good.sha256" 0 1 ""
 done
