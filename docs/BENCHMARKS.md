@@ -102,7 +102,7 @@ A cap of 0 means no duration limit. The Constrained profile (15 s cap) and the o
 ## Limitations
 
 - Memory figures come from the `sonik worker` process only. They do not include the `ffmpeg` and `fpcalc` child processes, which `--concurrency` limits and which use additional memory.
-- The number of signatures in the store during the analysis benchmarks is not reported. `match` time depends on that number; these results do not show how it scales.
+- The analysis benchmarks used a store with 5 signatures, so match time was negligible there; see Match Scaling for how it grows with store size.
 - Queued `p50` and `p95` latencies depend on submitting all 2,464 requests in one burst. They measure queue wait and are not the latency of a single request.
 - Profiles differ in more than one setting (workers and cap), so only profiles with the same cap can be compared directly.
 

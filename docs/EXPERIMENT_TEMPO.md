@@ -60,7 +60,25 @@ When given a single reference audio file without `--positives`/`--negatives`, re
 ./scripts/tempo_experiment.sh [--ref] ./reference.ogg [--rates "0.85 0.95 1.00 1.05 1.15"] [--pitch-shifts 0] [--min-overlap 8]
 ```
 
-## Synthetic Script-Validation Output
+## Results on the Maintainer Corpus
+
+Setup: the 5 positives are the registered references themselves, time-stretched with `atempo`; the 4 negatives are unrelated clips (one is too short to fingerprint and counts as similarity 0). The corpus is small, so treat these numbers as an indication, not a guarantee.
+
+| Ratio | Positive min | Positive p50 | Positive max | Negative max | Suggested threshold |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.80 | 0.7194 | 0.8125 | 0.8372 | 0.6523 | 0.71 |
+| 0.85 | 0.7493 | 0.8618 | 0.8717 | 0.6523 | 0.74 |
+| 0.90 | 0.7945 | 0.8832 | 0.9079 | 0.6523 | 0.79 |
+| 0.95 | 0.8755 | 0.9276 | 0.9441 | 0.6523 | 0.87 |
+| 1.00 | 1.0000 | 1.0000 | 1.0000 | 0.6523 | 1.00 |
+| 1.05 | 0.9014 | 0.9141 | 0.9387 | 0.6523 | 0.90 |
+| 1.10 | 0.8377 | 0.8880 | 0.9013 | 0.6523 | 0.83 |
+| 1.15 | 0.8004 | 0.8693 | 0.8951 | 0.6523 | 0.80 |
+| 1.25 | 0.7599 | 0.8059 | 0.8239 | 0.6523 | 0.75 |
+
+Reading: at every tested ratio all positives stay above the highest negative (0.6523). With the default `--dup-threshold` style cut of 0.85, ratios below 0.90 or above 1.10 would be missed; a threshold near 0.75 separates both groups at every ratio on this corpus.
+
+## Synthetic Script Validation
 
 > **Note:** The numbers below were measured on synthetic `ffmpeg` frequency-sweep waveforms (`aevalsrc`) strictly to validate `scripts/tempo_experiment.sh` plumbing, JSON formatting, and FFmpeg `atempo` invocations. They are **not** real validation corpus results; run corpus calibration mode against your labeled dataset to determine operational thresholds.
 

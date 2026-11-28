@@ -38,8 +38,7 @@ Option A pre-computes tempo-shifted fingerprints during `sonik register`, preser
 
 Option B keeps only pitch (or base) signatures in the store and divides the query into overlapping local windows of `16` to `24` frames:
 
-- **Intra-window drift bound:** at `1.15x` playback speed, a `2.4 s` (~20-frame) window shifts relative to the original timing by:
-  $$\Delta t = 2.4\text{ s} \times |1 - 1/1.15| \approx 0.31\text{ s} \quad (\text{and } 2.4 \times 0.15 = 0.36\text{ s} \approx 3\text{ frames at } 0.12\text{ s/frame})$$
+- **Intra-window drift bound:** At 1.15x speed, a 2.4 s query window corresponds to 2.76 s of the reference, a drift of 0.36 s (about 3 frames at 0.12 s per frame).
 - Because drift over a 16–24 frame window stays within `~3` frames, scoring each local window across a small relative shift budget (for example `±4` frames) recovers local alignment without expanding stored variants. The trade-off is higher CPU work per query/signature pair (`windows × ±4 offsets`).
 
 ## 4. Experiment Plan
