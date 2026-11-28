@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `P2.3`: `top_match`, `matches[]`, and `list` entries now always include `"store"` (via view structs, without storing it in signature files or `register` output); `register`, `remove`, `export`, and `import` require a single `--store`.
 - `P2.1`: `{variant}` ID placeholder sanitization distinguishes signed variants (`:` → `-`, `+`/`-` immediately after `:` → `p`/`m`, combined separator `+` → `_`, e.g., `pitch:+2` → `pitch-p2`, `pitch:-2` → `pitch-m2`, `pitch:+2+tempo:1.15` → `pitch-p2_tempo-1.15`), while `{filename}` keeps replacing characters outside `A-Za-z0-9._` with `-`.
 - `P2.1`: `created_at` on `register` is now sampled once per call and shared across all variants of that call.
-- `P1.1`: JSON store schema upgraded to version 2 (`{"version":2,"signatures":[...]}`), dropping `updated_at`, auto-upgrading v1 stores on write, and rejecting versions greater than 2 with `ERR_STORE_IO`.
+- `P1.1`: JSON store schema upgraded to version 2 (`{"version":2,"signatures":[...]}`), dropping `updated_at`, auto-upgrading v1 stores on write, and rejecting versions greater than 2 with `ERR_STORE_IO`. Back up stores before upgrading: `v0.1.1` still reads v2 JSON stores via `list`, silently rewrites them back to v1 (`"version": 1` with `updated_at`) on `register` or `remove`, and does not support `jsonl` or `sqlite` stores.
 
 ### Fixed
 - `doctor` no longer creates missing store parent directories via `os.MkdirAll` (`writable: false` when absent) and returns `ERR_STORE_IO` when an existing store is unreadable or mismatched (keeping `ERR_DEPENDENCY_MISSING` precedence for missing tools and non-writable directories).
