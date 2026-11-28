@@ -59,7 +59,7 @@ verify_checksum() {
   local asset_name="$3"
 
   local expected
-  expected="$(grep -E "[[:space:]]${asset_name}$" "$expected_file" | awk '{print $1}' | head -n 1)"
+  expected="$(awk -v target="$asset_name" 'NF >= 2 && $NF == target { print $1; exit }' "$expected_file")"
   if [ -z "$expected" ]; then
     echo "Checksum entry not found for ${asset_name}" >&2
     exit 1
