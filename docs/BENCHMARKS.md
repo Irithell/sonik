@@ -48,7 +48,7 @@ All measurements were taken against the Go `sonik worker` binary. Memory figures
 | Go version | `go1.26.2-X:nodwarf5` `linux/amd64` |
 | `ffmpeg` version | `n8.1` |
 | `fpcalc` (Chromaprint) version | `1.6.0` |
-| `sonik` version or commit | `v0.1.0` (`dd1d677`) |
+| `sonik` version or commit | v0.1.0, built from the working tree before cmd/ was committed (the source was first committed in v0.1.1, 274c518) |
 | Date of measurement | 2026-11-27 |
 | Runs per profile (single run or average) | Single run per profile |
 | Number of signatures in the store during analysis benchmarks | 5 |
