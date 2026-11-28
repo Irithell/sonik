@@ -45,6 +45,14 @@ type fpcalcResponse struct {
 	Fingerprint []uint32 `json:"fingerprint"`
 }
 
+// FeatureExtractor defines audio decoding and fingerprint extraction operations.
+type FeatureExtractor interface {
+	ExtractFromFile(ctx context.Context, filePath string) (Features, error)
+	ExtractFromBytes(ctx context.Context, data []byte) (Features, error)
+	ExtractPitchShiftedFromFile(ctx context.Context, filePath string, semitones float64) ([]uint32, error)
+	ExtractPitchShiftedFromBytes(ctx context.Context, data []byte, semitones float64) ([]uint32, error)
+}
+
 // Extractor runs bounded-concurrency ffmpeg decoding and fpcalc fingerprinting.
 type Extractor struct {
 	cfg config.Config
@@ -118,6 +126,36 @@ func (e *Extractor) ExtractPitchShiftedFromFile(ctx context.Context, filePath st
 
 	features, err := e.runBounded(ctx, func(runCtx context.Context) (Features, error) {
 		return e.extractInternal(runCtx, filePath, nil, info.Size(), semitones)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return features.Fingerprint, nil
+}
+
+// ExtractPitchShiftedFromBytes decodes data shifted by semitones and returns its sub-fingerprints.
+func (e *Extractor) ExtractPitchShiftedFromBytes(ctx context.Context, data []byte, semitones float64) ([]uint32, error) {
+	if semitones == 0 {
+		features, err := e.ExtractFromBytes(ctx, data)
+		if err != nil {
+			return nil, err
+		}
+		return features.Fingerprint, nil
+	}
+
+	size := int64(len(data))
+	if size == 0 {
+		return nil, serrors.New(serrors.CodeInvalidInput, "input audio buffer is empty")
+	}
+	if e.cfg.MaxInputBytes > 0 && size > e.cfg.MaxInputBytes {
+		return nil, serrors.New(
+			serrors.CodeInvalidInput,
+			fmt.Sprintf("input buffer exceeds max_input_bytes (%d > %d)", size, e.cfg.MaxInputBytes),
+		)
+	}
+
+	features, err := e.runBounded(ctx, func(runCtx context.Context) (Features, error) {
+		return e.extractInternal(runCtx, "pipe:0", data, size, semitones)
 	})
 	if err != nil {
 		return nil, err
@@ -223,6 +261,7 @@ func (e *Extractor) decodePCM(
 	)
 
 	cmd := exec.CommandContext(ctx, e.cfg.FFmpegPath, args...)
+	configureCommandGroup(cmd)
 	if stdinBytes != nil {
 		cmd.Stdin = bytes.NewReader(stdinBytes)
 	}
@@ -278,6 +317,7 @@ func (e *Extractor) fingerprintPCM(ctx context.Context, pcm []byte) ([]uint32, e
 	args = append(args, "-")
 
 	cmd := exec.CommandContext(ctx, e.cfg.FpcalcPath, args...)
+	configureCommandGroup(cmd)
 	cmd.Stdin = bytes.NewReader(pcm)
 
 	var stdout bytes.Buffer

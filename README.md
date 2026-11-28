@@ -60,7 +60,7 @@ Typical uses:
 | Reference | The audio file you register with `sonik register`. |
 | Signature | One stored entry: the fingerprint of one variant of one reference. Each signature has its own `id`. |
 | Label | The name given with `--label`. All signatures created from one reference share the same label. |
-| Variant | `original`, or `pitch:<semitones>` for a pitch-shifted copy generated at registration time. |
+| Variant | `original` or `pitch:<signed semitones>` (e.g., `pitch:+2`, `pitch:-2`) for a pitch-shifted copy generated at registration time. |
 | Frame | One 32-bit Chromaprint sub-fingerprint. Roughly 1 frame per 0.12 s of audio after a warm-up at the start. |
 | Query | The audio file passed to `sonik analyze`. |
 
@@ -124,6 +124,12 @@ Native build:
 go build -o bin/sonik ./cmd/sonik
 ```
 
+Build with embedded release metadata (`version`, `commit`, `builtAt`):
+
+```bash
+go build -ldflags "-s -w -X main.version=v0.2.0 -X main.commit=$(git rev-parse --short HEAD) -X main.builtAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o bin/sonik ./cmd/sonik
+```
+
 Android / Termux on-device build:
 
 ```bash
@@ -147,39 +153,51 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o bin/sonik-windows-amd64.exe 
 ### Synopsis
 
 ```text
-sonik register [flags] --label <name> [--pitch-shifts -2,0,2] <file>
+sonik register [flags] --label <name> [--pitch-shifts -2,0,2] [--id-pattern <pattern>] <file | ->
 sonik analyze  [flags] <file | ->
 sonik list     [flags]
-sonik remove   [flags] --id <id>
+sonik remove   [flags] (--id <id> | --label <name>)
+sonik export   [flags] --out <path> [--out-format auto|json|jsonl|sqlite] [--overwrite]
+sonik import   [flags] --in <path> [--in-format auto|json|jsonl|sqlite] [--on-conflict fail|skip]
+sonik compare   [flags] --a <path> --b <path> [--threshold 0.85] [--min-overlap <n>]
+sonik calibrate [flags] --positives <dir> --negatives <dir> [--recursive]
 sonik worker   [flags]
 sonik doctor   [flags]
 sonik update
 sonik version
+sonik --version
 sonik help
 ```
 
 ### Configuration
 
-Setting `--max-seconds`, `--max-bytes`, or `--timeout-ms` to 0 disables the corresponding limit.
+Setting `--max-seconds`, `--max-bytes`, `--timeout-ms`, or `--lock-timeout-ms` to 0 disables the corresponding limit. The JSON store uses `<store>.lock` and auto-reload so concurrent `sonik` processes can share one store file safely.
 
 | Flag | Environment Variable | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--store` | `SONIK_STORE_PATH` | `sonik-signatures.json` | Path to the JSON file storing registered signatures |
+| `--store` | `SONIK_STORE_PATH` | `sonik-signatures.json` | Store path (`[alias=]path`); repeatable on CLI or separated by `os.PathListSeparator` in env (`analyze`/`list` accept multiple stores) |
+| `--store-format` | `SONIK_STORE_FORMAT` | `auto` | Store backend format: `auto` (by extension), `json`, `jsonl`, or `sqlite` (must be `auto` with multiple stores) |
 | `--ffmpeg` | `SONIK_FFMPEG_PATH` | `ffmpeg` | Path to the `ffmpeg` binary used to decode audio into 16 kHz mono PCM |
 | `--fpcalc` | `SONIK_FPCALC_PATH` | `fpcalc` | Path to the `fpcalc` binary used to generate Chromaprint sub-fingerprints |
 | `--concurrency` | `SONIK_MAX_CONCURRENCY` | CPU count | Max simultaneous `ffmpeg`/`fpcalc` subprocesses; limits CPU and RAM under burst traffic See [Benchmarks](docs/BENCHMARKS.md) for sizing. |
 | `--max-seconds` | `SONIK_MAX_ANALYZE_SECONDS` | 60 | Max seconds decoded from the start of each input to bound processing time on long files |
 | `--max-bytes` | `SONIK_MAX_INPUT_BYTES` | 26214400 | Max accepted input size in bytes to reject oversized payloads before decoding |
 | `--timeout-ms` | `SONIK_PROCESS_TIMEOUT_MS` | 15000 | Max runtime per media subprocess before cancellation |
+| `--lock-timeout-ms` | `SONIK_LOCK_TIMEOUT_MS` | 5000 | Max wait for `<store>.lock` during writes; 0 waits indefinitely |
+| `--shutdown-timeout-ms` | `SONIK_SHUTDOWN_TIMEOUT_MS` | 10000 | Worker graceful shutdown timeout in ms after `SIGINT` or `SIGTERM`; 0 waits indefinitely |
 | `--min-overlap` | `SONIK_MIN_OVERLAP_FRAMES` | 8 | Minimum aligned Chromaprint frames required to score a pair; higher values reduce accidental matches on short clips |
 | `--silence-floor` | `SONIK_SILENCE_FLOOR_DB` | -50 | RMS threshold in dB below which 250 ms windows are ignored when computing `audible_max_jump_db` and `clipped_ratio` |
 | `--top-k` | `SONIK_TOP_K` | 5 | Number of highest-scoring candidates returned in `matches`; useful for inspecting runner-ups, alternative variants, or ambiguous ties |
+| `--id-pattern` | `SONIK_ID_PATTERN` | `{rand}` | Template used by `register` to generate signature `id` values |
+| `--dup-threshold` | `SONIK_DUP_THRESHOLD` | 0.85 | Similarity threshold in `[0,1]` for `WARN_POSSIBLE_DUPLICATE` warnings on `register`; 0 disables |
+| `--pretty` | `SONIK_PRETTY` | false | Pretty-print CLI JSON output with 2-space indentation; ignored in `worker` mode |
 | `--pitch-shifts` | — | 0 | Comma-separated semitone offsets generated during `register` so pitch-altered copies match without runtime transposition |
 
 ### Register a Reference
 
 ```bash
 ./bin/sonik register --store ./signatures.json --label alert-sample --pitch-shifts -2,0,2 ./reference.ogg
+cat ./reference.ogg | ./bin/sonik register --store ./signatures.json --label alert-sample -
 ```
 
 ```json
@@ -205,7 +223,7 @@ Setting `--max-seconds`, `--max-bytes`, or `--timeout-ms` to 0 disables the corr
     {
       "id": "7f3b1e0c5a9d4e268b2c0d91e4f5a6b7",
       "label": "alert-sample",
-      "variant": "pitch:2",
+      "variant": "pitch:+2",
       "created_at": "2026-11-27T18:36:04Z",
       "duration_seconds": 5.07,
       "fingerprint": [1962738411, 2870641305]
@@ -217,6 +235,32 @@ Setting `--max-seconds`, `--max-bytes`, or `--timeout-ms` to 0 disables the corr
 `register` creates one signature per value in `--pitch-shifts`; the value `0` produces the `original` variant. The example above therefore returns three signatures that share one label. Fingerprint arrays are shortened to two values for readability.
 
 `register` fails with `ERR_FINGERPRINT_TOO_SHORT` when the reference yields fewer frames than `--min-overlap`. See [Error Codes](docs/ERROR_CODES.md).
+
+If the newly registered audio has similarity `>= --dup-threshold` (default `0.85`, `0` disables) against an existing signature in the target store (compared only against that store), registration still succeeds with `ok: true` and adds a top-level `warnings` array containing `WARN_POSSIBLE_DUPLICATE` (`signature_id`, `label`, `variant`, `similarity`).
+
+#### Custom ID Patterns (`--id-pattern`)
+
+| Placeholder | Expands to |
+| :--- | :--- |
+| `{rand}` | 32 random lowercase hex characters (default) |
+| `{rand:N}` | `N` random lowercase hex characters (`1 <= N <= 32`) |
+| `{uuid}` | Random UUID v4, lowercase with hyphens |
+| `{hash}` | First 16 hex characters of the fingerprint SHA-256 |
+| `{hash:N}` | First `N` hex characters of the fingerprint SHA-256 (`1 <= N <= 64`) |
+| `{label}` | Slugified label (`a-z0-9` with Latin-1 accent transliteration, `-` separator) |
+| `{variant}` | Signed variant token (`:`→`-`; `+`/`-` after `:`→`p`/`m`; other `+`→`_`; other outside `A-Za-z0-9._`→`-`; e.g., `pitch:+2`→`pitch-p2`, `pitch:-2`→`pitch-m2`, `pitch:+2+tempo:1.15`→`pitch-p2_tempo-1.15`) |
+| `{filename}` | Base filename without extension (`stdin` for stdin, `buffer` for `audio_base64`), with characters outside `A-Za-z0-9._` replaced by `-` |
+| `{year}`, `{month}`, `{day}`, `{hour}`, `{minute}`, `{second}` | UTC date/time components (`YYYY`, `MM`, `DD`, `HH`, `MM`, `SS`) |
+| `{date}`, `{time}`, `{datetime}` | `YYYYMMDD`, `HHMMSS`, `YYYYMMDDTHHMMSSZ` (UTC) |
+| `{unix}`, `{unix_ms}` | Unix timestamp in seconds or milliseconds |
+
+| Pattern | Possible `id` |
+| :--- | :--- |
+| `{rand}` (default) | `a0d299d50598a3e4cbbd92d02c769631` |
+| `{label}-{variant}` | `alert-sample-pitch-m2`, `alert-sample-pitch-p2` |
+| `{date}-{label}-{variant}-{rand:6}` | `20261128-alert-sample-original-3fa9c1` |
+| `{label}-{hash:8}` | `alert-sample-9c41d7e2` |
+| `{filename}_{unix}` | `reference_1796000000` |
 
 ### Analyze Audio
 
@@ -232,6 +276,7 @@ cat ./input.ogg | ./bin/sonik analyze --store ./signatures.json -
     "fingerprint_frames": 29,
     "has_sufficient_fingerprint": true,
     "top_match": {
+      "store": "./signatures.json",
       "signature_id": "a0d299d50598a3e4cbbd92d02c769631",
       "label": "alert-sample",
       "variant": "original",
@@ -241,6 +286,7 @@ cat ./input.ogg | ./bin/sonik analyze --store ./signatures.json -
     },
     "matches": [
       {
+        "store": "./signatures.json",
         "signature_id": "a0d299d50598a3e4cbbd92d02c769631",
         "label": "alert-sample",
         "variant": "original",
@@ -249,6 +295,7 @@ cat ./input.ogg | ./bin/sonik analyze --store ./signatures.json -
         "overlap_frames": 19
       },
       {
+        "store": "./signatures.json",
         "signature_id": "5d8e0b7a3c1f49a2b6e4d0c8a7f12345",
         "label": "door-knock",
         "variant": "original",
@@ -257,14 +304,16 @@ cat ./input.ogg | ./bin/sonik analyze --store ./signatures.json -
         "overlap_frames": 21
       },
       {
+        "store": "./signatures.json",
         "signature_id": "7f3b1e0c5a9d4e268b2c0d91e4f5a6b7",
         "label": "alert-sample",
-        "variant": "pitch:2",
+        "variant": "pitch:+2",
         "similarity": 0.6102,
         "offset_frames": 5,
         "overlap_frames": 17
       },
       {
+        "store": "./signatures.json",
         "signature_id": "c1e9beac9ec5d6d83761413c94791bc5",
         "label": "alert-sample",
         "variant": "pitch:-2",
@@ -309,9 +358,39 @@ In this example `distinct_label_margin` is 0.2951 because the best signature of 
 ```bash
 ./bin/sonik list --store ./signatures.json
 ./bin/sonik remove --store ./signatures.json --id c1e9beac9ec5d6d83761413c94791bc5
+./bin/sonik remove --store ./signatures.json --label alert-sample
 ```
 
-`list` prints every registered signature. `remove --id` takes a signature `id` (from `register` or `list`), not a label, and deletes one signature. To delete a reference that was registered with several pitch shifts, call `remove` once per signature `id`.
+`list` prints every registered signature. `remove` accepts either `--id <id>` (deletes one signature and returns `{"removed_id":"..."}`) or `--label <name>` (atomically deletes every signature with that label and returns `{"removed":["..."]}`). Passing both or neither returns `ERR_INVALID_CONFIG`.
+
+### Export and Import Stores
+
+```bash
+./bin/sonik export --store ./signatures.json --out ./backup.db [--out-format auto|json|jsonl|sqlite] [--overwrite]
+./bin/sonik import --store ./signatures.db --in ./backup.jsonl [--in-format auto|json|jsonl|sqlite] [--on-conflict fail|skip]
+```
+
+Supported extensions under `--store-format auto` are `.jsonl` (`jsonl`), `.db`/`.sqlite`/`.sqlite3` (`sqlite`), and `.json` or any other extension (`json`). `export` writes atomically to `--out` (`ERR_INVALID_INPUT` if `--out` matches `--store` or already exists without `--overwrite`). `import` loads signatures from `--in` into `--store` using `--on-conflict fail` (atomic `ERR_ID_CONFLICT` rollback) or `skip` (`{"imported":N,"skipped":M}`). `export`, `import`, `register`, and `remove` require a single `--store`.
+
+> **Note:** Do not copy a live `.db` store file with `cp` while `sonik` is running in WAL mode, because recent writes may still live in `-wal`/`-shm` sidecars; always use `sonik export` for consistent backups.
+>
+> **Upgrade / Rollback Note (`v0.1.1` ↔ `v0.2.0`):** Always back up existing store files before upgrading. `v0.2.0` reads v1 JSON stores seamlessly and upgrades the JSON header from `"version": 1` (with `updated_at`) to `"version": 2` on the first write. If you later run `v0.1.1` against a v2 JSON store, `v0.1.1` reads `list` without error, and on writes (`register` or `remove`) silently rewrites the file back to `"version": 1` with `updated_at`; `jsonl` and `sqlite` stores introduced in `v0.2.0` are only supported by `v0.2.0+`.
+
+### Compare Stores
+
+```bash
+./bin/sonik compare --a ./primary.json --b ./secondary.db [--threshold 0.85] [--min-overlap 8]
+```
+
+`compare` is read-only and CLI-only (no worker op). It directionally compares each signature in `--a` against its best match in `--b` above `--threshold` (`[0.0, 1.0]`, default `0.85`), returning `compared` counts and sorted `pairs` (`a`, `b`, `similarity`, `offset_frames`, `overlap_frames`). Passing the same path for `--a` and `--b` skips self-pairs (`a.signature_id == b.signature_id`) to detect internal duplicates.
+
+### Calibrate Thresholds
+
+```bash
+./bin/sonik calibrate --store ./signatures.json --positives ./samples/pos --negatives ./samples/neg [--recursive]
+```
+
+`calibrate` is read-only and CLI-only (no worker op). It analyzes recognized audio files (`.ogg`, `.opus`, `.mp3`, `.wav`, `.flac`, `.m4a`, `.aac`, `.wma`) in `--positives` and `--negatives` against one or more `--store` paths using `--concurrency` workers, reports percentile statistics (`min`, `p05`, `p50`, `p95`, `max`, and `insufficient_fingerprint`), and selects `suggested_threshold` by sweeping candidates `0.00` to `1.00` in steps of `0.01` (`similarity >= threshold` predicts positive) to maximize balanced accuracy (`(positive_recall + negative_recall) / 2`), breaking ties in favor of the highest threshold. If either set yields zero valid scores, `suggested_threshold` is `null`. Failed files are reported under `errors` without aborting the run.
 
 ### Persistent Worker Mode
 
@@ -323,7 +402,9 @@ In this example `distinct_label_margin` is 0.2951 because the best signature of 
 {"id":"req-1","op":"analyze","file_path":"./input.ogg","top_k":5}
 ```
 
-The worker reads one JSON request per line from `stdin` and writes one JSON response per line to `stdout`. Supported operations are `analyze`, `register`, `list`, and `remove`. Requests run concurrently, so responses can arrive in a different order than the requests; send a unique `id` with every request and match responses by `id`.
+The worker reads one JSON request per line from `stdin` and writes one JSON response per line to `stdout`. When `--max-bytes` is greater than 0, lines longer than `--max-bytes * 4/3 + 4096` bytes receive an `ERR_INVALID_INPUT` response and the worker keeps reading. Supported operations are `analyze`, `register`, `list`, `remove`, `version`, and `ping`. For `analyze` and `register`, `audio_base64` must use standard Base64 encoding with padding (`=` when needed); unpadded or URL-safe Base64 returns `ERR_INVALID_INPUT`. Requests are dispatched concurrently and are not guaranteed to run in arrival order, even with `--concurrency 1`. A request that depends on an earlier one (for example `analyze` after `register`) must be sent after the earlier response arrives. Send a unique `id` with every request and match responses by `id`.
+
+On `stdin` EOF the worker stops reading, finishes all already-read requests without applying `--shutdown-timeout-ms`, flushes `stdout`, and exits 0. On the first `SIGINT` or `SIGTERM` it stops reading immediately, lets running requests finish up to `--shutdown-timeout-ms`, returns `ERR_SHUTTING_DOWN` for queued or timed-out requests, flushes `stdout`, and exits 1 if any request received `ERR_SHUTTING_DOWN` or 0 otherwise. A second `SIGINT` or `SIGTERM` cancels the remaining timeout immediately and forces hard shutdown.
 
 See [Architecture and Protocol](docs/ARCHITECTURE.md#worker-protocol-sonik-worker) for every operation, its fields, and more examples.
 
@@ -382,9 +463,10 @@ Example: the `analyze` response above has `has_sufficient_fingerprint: true`, si
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
+| `store` | `string` | Alias (or raw path) of the store containing the matched signature |
 | `signature_id` | `string` | Unique identifier of the matched signature in the store |
 | `label` | `string` | User-assigned label provided during `register` |
-| `variant` | `string` | Registered variant identifier: `original` or `pitch:<semitones>` |
+| `variant` | `string` | Registered variant identifier: `original` or `pitch:<signed semitones>` (e.g., `pitch:+2`, `pitch:-2`) |
 | `similarity` | `float` | Bit-level Hamming similarity in [0.0, 1.0]; 0.55 – 0.68 is noise floor, >= 0.85 is a strong match |
 | `offset_frames` | `int` | Frame shift that produced the best alignment; positive means the query has leading audio before the matched segment, negative means the query starts after the reference start Example: 3 means the query has about 3 frames (about 0.36 s) of audio before the part that matches the start of the reference. |
 | `overlap_frames` | `int` | Number of aligned frames compared at `offset_frames` |
@@ -429,7 +511,7 @@ Example: the `analyze` response above has `has_sufficient_fingerprint: true`, si
 | :--- | :--- | :--- |
 | `id` | `string` | Generated hex identifier used by `remove` |
 | `label` | `string` | Label assigned via `--label` |
-| `variant` | `string` | `original` or `pitch:<semitones>` |
+| `variant` | `string` | `original` or `pitch:<signed semitones>` (e.g., `pitch:+2`, `pitch:-2`) |
 | `created_at` | `string` | UTC RFC 3339 registration timestamp |
 | `duration_seconds` | `float` | Analyzed duration of the reference audio |
 | `fingerprint` | `uint32[]` | Stored Chromaprint sub-fingerprints |
@@ -443,12 +525,18 @@ Example: the `analyze` response above has `has_sufficient_fingerprint: true`, si
 | [![Architecture and Protocol](https://img.shields.io/badge/Architecture_and_Protocol-1e1e2e?style=flat-square&logo=readthedocs&logoColor=89b4fa)](docs/ARCHITECTURE.md) | Package layout, processing pipeline, algorithm details, worker protocol |
 | [![Error Codes](https://img.shields.io/badge/Error_Codes-1e1e2e?style=flat-square&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9IiNmMzhiYTgiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJNMjIgMTdhMiAyIDAgMCAxLTIgMkg2LjgyOGEyIDIgMCAwIDAtMS40MTQuNTg2bC0yLjIwMiAyLjIwMkEuNzEuNzEgMCAwIDEgMiAyMS4yODZWNWEyIDIgMCAwIDEgMi0yaDE2YTIgMiAwIDAgMSAyIDJ6Ii8+PHBhdGggZD0iTTEyIDE1aC4wMSIvPjxwYXRoIGQ9Ik0xMiA3djQiLz48L3N2Zz4=)](docs/ERROR_CODES.md) | Every error code, its cause, and what to check |
 | [![Benchmarks](https://img.shields.io/badge/Benchmarks-1e1e2e?style=flat-square&logo=speedtest&logoColor=a6e3a1)](docs/BENCHMARKS.md) | Throughput, latency, and memory measurements |
+| [![Design: Local Matching](https://img.shields.io/badge/Design:_Local_Matching-1e1e2e?style=flat-square&logo=readthedocs&logoColor=cba6f7)](docs/DESIGN_LOCAL_MATCHING.md) | Design note: tempo variants versus local sub-window matching |
+| [![Tempo Experiment](https://img.shields.io/badge/Tempo_Experiment-1e1e2e?style=flat-square&logo=readthedocs&logoColor=f9e2af)](docs/EXPERIMENT_TEMPO.md) | Measuring similarity under speed changes with scripts/tempo_experiment.sh |
+| [![Changelog](https://img.shields.io/badge/Changelog-1e1e2e?style=flat-square&logo=readthedocs&logoColor=94e2d5)](CHANGELOG.md) | Release notes |
 
 ## Contributing
 
 1. Run `gofmt -w .` and `go vet ./...`.
-2. Verify race-free execution with `go test -race ./...`.
-3. Open an issue or pull request describing the change and test coverage.
+2. Run the tests with the race detector: `go test -race ./...`. The test suite uses a fake media extractor, so `ffmpeg` and `fpcalc` are not required.
+3. Optional corpus check: set `SONIK_GOLDEN_DIR` to a directory with your own audio files and the expected-results files described in `internal/fingerprint/testdata/README.md`.
+4. Benchmarks: `go test -run '^$' -bench . -benchmem ./internal/fingerprint ./internal/engine`. Results are in [Benchmarks](docs/BENCHMARKS.md).
+5. Analysis scripts live in `scripts/`. `scripts/tempo_experiment.sh` measures similarity under speed changes; see [Tempo Experiment](docs/EXPERIMENT_TEMPO.md).
+6. Open an issue or pull request describing the change and test coverage.
 
 ## License
 

@@ -35,7 +35,25 @@ type SlidingResult struct {
 	OverlapFrames int
 }
 
-// ComputeSlidingSimilarity returns the maximum bit-level Hamming similarity
+// StoreSignature associates a [Signature] with its source store name without mutating [Signature].
+type StoreSignature struct {
+	Store     string
+	Signature Signature
+}
+
+// StoreMatch records a [Match] together with the source store name.
+type StoreMatch struct {
+	Match
+	Store string `json:"store"`
+}
+
+// ScorePair returns the maximum bit-level Hamming similarity between query and ref
+// across all offsets with at least minOverlapFrames overlapping frames.
+func ScorePair(query []uint32, ref []uint32, minOverlapFrames int) (SlidingResult, bool) {
+	return ComputeSlidingSimilarity(query, ref, minOverlapFrames)
+}
+
+// ComputeSlidingSimilarity computes the maximum bit-level Hamming similarity
 // between query and ref across all offsets with at least minOverlapFrames overlapping frames.
 func ComputeSlidingSimilarity(query []uint32, ref []uint32, minOverlapFrames int) (SlidingResult, bool) {
 	qLen := len(query)
@@ -96,28 +114,58 @@ func ComputeSlidingSimilarity(query []uint32, ref []uint32, minOverlapFrames int
 // RankMatches returns up to topK [Match] entries sorted by descending similarity
 // and the similarity margin between the top match and the highest-scoring match of a distinct label.
 func RankMatches(query []uint32, signatures []Signature, minOverlapFrames int, topK int) ([]Match, float64) {
+	wrapped := make([]StoreSignature, len(signatures))
+	for i, s := range signatures {
+		wrapped[i] = StoreSignature{Signature: s}
+	}
+	storeMatches, distinctMargin := RankStoreSignatures(query, wrapped, minOverlapFrames, topK)
+	out := make([]Match, len(storeMatches))
+	for i, m := range storeMatches {
+		out[i] = m.Match
+	}
+	return out, distinctMargin
+}
+
+// ScoreAllStoreSignatures computes sliding similarity for all entries before ranking or top-K truncation.
+func ScoreAllStoreSignatures(query []uint32, entries []StoreSignature, minOverlapFrames int) []StoreMatch {
+	all := make([]StoreMatch, 0, len(entries))
+	for _, entry := range entries {
+		res, ok := ScorePair(query, entry.Signature.Fingerprint, minOverlapFrames)
+		if !ok {
+			continue
+		}
+		all = append(all, StoreMatch{
+			Store: entry.Store,
+			Match: Match{
+				SignatureID:   entry.Signature.ID,
+				Label:         entry.Signature.Label,
+				Variant:       entry.Signature.Variant,
+				Similarity:    res.Similarity,
+				OffsetFrames:  res.OffsetFrames,
+				OverlapFrames: res.OverlapFrames,
+			},
+		})
+	}
+	return all
+}
+
+// RankStoreSignatures scores every entry across all stores, computes distinct_label_margin over the
+// full merged score list before truncation, and returns up to topK matches.
+func RankStoreSignatures(query []uint32, entries []StoreSignature, minOverlapFrames int, topK int) ([]StoreMatch, float64) {
 	if topK < 1 {
 		topK = 1
 	}
 
-	all := make([]Match, 0, len(signatures))
-	for _, sig := range signatures {
-		res, ok := ComputeSlidingSimilarity(query, sig.Fingerprint, minOverlapFrames)
-		if !ok {
-			continue
-		}
-		all = append(all, Match{
-			SignatureID:   sig.ID,
-			Label:         sig.Label,
-			Variant:       sig.Variant,
-			Similarity:    res.Similarity,
-			OffsetFrames:  res.OffsetFrames,
-			OverlapFrames: res.OverlapFrames,
-		})
-	}
+	all := ScoreAllStoreSignatures(query, entries, minOverlapFrames)
 
-	sort.Slice(all, func(i, j int) bool {
-		return all[i].Similarity > all[j].Similarity
+	sort.SliceStable(all, func(i, j int) bool {
+		if all[i].Similarity != all[j].Similarity {
+			return all[i].Similarity > all[j].Similarity
+		}
+		if all[i].Store != all[j].Store {
+			return all[i].Store < all[j].Store
+		}
+		return all[i].SignatureID < all[j].SignatureID
 	})
 
 	distinctMargin := 0.0

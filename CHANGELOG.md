@@ -1,0 +1,72 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.2.0] - 2026-11-28
+
+### Added
+
+- Store formats `jsonl` and `sqlite` (pure Go, no CGO) next to `json`, chosen by file extension or `--store-format` (`SONIK_STORE_FORMAT`). `sonik export` and `sonik import` convert between formats; `import --on-conflict fail|skip` controls duplicate ids.
+- Multiple stores: `--store` can be repeated (`[alias=]path`, or `SONIK_STORE_PATH` separated by the OS path-list separator). `analyze` and `list` use the union of all stores. In the worker, `analyze` and `list` accept `stores`, and `register` and `remove` accept `store`.
+- `sonik compare --a <path> --b <path>`: read-only, directional comparison of two stores that reports signature pairs above `--threshold`. Pass the same path twice to find duplicates inside one store.
+- `sonik calibrate --positives <dir> --negatives <dir>`: read-only; reports similarity percentiles and suggests a threshold using balanced accuracy.
+- Custom signature ids with `--id-pattern` (`SONIK_ID_PATTERN`) and the worker field `id_pattern`. Placeholders cover random values, a content hash, label, variant, file name, and UTC date and time. An id conflict fails with `ERR_ID_CONFLICT` and nothing is written.
+- `remove --label` and the worker `remove` field `label` delete every signature that has a label in one step.
+- `register` warns about possible duplicates (`--dup-threshold`, `SONIK_DUP_THRESHOLD`, default `0.85`) through a top-level `warnings` entry; the registration still succeeds.
+- `register` reads from `stdin` (`-`), and the worker `register` accepts `audio_base64`.
+- A store can be shared between processes: writes take `<store>.lock` (`--lock-timeout-ms`, `SONIK_LOCK_TIMEOUT_MS`), and a running worker reloads the store when another process changes it.
+- Worker: graceful shutdown on end of input, `SIGINT`, and `SIGTERM` (`--shutdown-timeout-ms`, `SONIK_SHUTDOWN_TIMEOUT_MS`), plus the `version` and `ping` operations.
+- New error codes: `ERR_ID_CONFLICT`, `ERR_STORE_LOCKED`, `ERR_SHUTTING_DOWN`.
+- `--pretty` (`SONIK_PRETTY`) prints indented JSON in the CLI; the worker always prints one line per response.
+- `sonik version` also reports `commit`, `built_at`, and `go_version`.
+- `scripts/tempo_experiment.sh` and `docs/EXPERIMENT_TEMPO.md` to measure how speed changes affect similarity, and `docs/DESIGN_LOCAL_MATCHING.md` with the design options.
+- Matcher scaling benchmarks in `docs/BENCHMARKS.md`.
+
+### Changed
+
+- The JSON store uses schema version 2 (`{"version":2,"signatures":[...]}`). Version 1 files are read and upgraded on the next write. **Back up stores before upgrading:** `v0.1.1` can still read a v2 JSON store, but it rewrites it as v1 on `register` or `remove`, and it cannot open `jsonl` or `sqlite` stores.
+- `top_match`, `matches[]`, and `list` entries include a `store` field. It is not written to store files or to `register` output.
+- `register` uses one `created_at` for every variant created by the same call.
+- `doctor` inspects every configured store (format, schema version, signature count) and reports unreadable or mismatched store files with `ERR_STORE_IO`.
+- The worker enforces a maximum request line length derived from `--max-bytes` and answers longer lines with `ERR_INVALID_INPUT`.
+- Documentation: the worker starts requests concurrently and does not guarantee arrival order, even with `--concurrency 1`; wait for a response before sending a dependent request.
+- Release binaries are built with `-trimpath` and stripped, and CI also runs on Windows and macOS.
+
+### Fixed
+
+- `--timeout-ms` now overrides `SONIK_PROCESS_TIMEOUT_MS`.
+- `doctor` no longer creates missing store directories; it reports `writable: false` instead.
+
+## [0.1.1] - 2026-11-27
+
+### Added
+
+- Self-installing `install.sh` script for Linux, macOS, and Android/Termux, with SHA-256 verification.
+- `help` command (`--help`, `-h`) with an ASCII banner, synopsis, flags, and usage examples.
+- `version` command (`--version`, `-v`) that prints version, OS, and architecture as JSON.
+- `update` command (`--update`) that checks GitHub Releases, verifies SHA-256, and replaces the binary atomically.
+- `doctor` command that checks `ffmpeg`, `fpcalc`, and whether the signature store directory is writable.
+
+## [0.1.0] - 2026-11-27
+
+### Added
+
+- CLI subcommands `register`, `analyze`, `list`, and `remove`, each printing structured JSON.
+- `worker` mode: concurrent line-delimited JSON over `stdin` and `stdout`, with no network ports.
+- Single-pass `ffmpeg` decode to 16 kHz mono `s16le` PCM, piped into `fpcalc` through `stdin`.
+- Acoustic signal computation on linear PCM: RMS, peak, crest factor, clipped ratio, audible RMS jump, and zero-crossing rate.
+- Sliding-window bit-level Hamming similarity matching with a distinct-label margin.
+- Optional pitch-shift variants generated at registration time (`--pitch-shifts`).
+- In-memory signature cache protected by `sync.RWMutex`, persisted with an atomic temporary-file rename.
+- Configurable runtime limits (`--concurrency`, `--max-seconds`, `--max-bytes`, `--timeout-ms`, `--min-overlap`, `--silence-floor`, `--top-k`) and binary paths.
+- Standardized error catalog (`ERR_*`) and documentation (`README.md`, `ARCHITECTURE.md`, `ERROR_CODES.md`, `BENCHMARKS.md`).
+
+[Unreleased]: https://github.com/Irithell/sonik/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Irithell/sonik/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/Irithell/sonik/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/Irithell/sonik/releases/tag/v0.1.0

@@ -19,6 +19,8 @@
 [![Full Corpus](https://img.shields.io/badge/Full_Corpus-1e1e2e?style=for-the-badge&labelColor=f9e2af&color=181825)](#full-corpus-analysis-benchmarks-2464-files-per-profile)
 [![Limitations](https://img.shields.io/badge/Limitations-1e1e2e?style=for-the-badge&labelColor=fab387&color=181825)](#limitations)
 [![Acceptance](https://img.shields.io/badge/Acceptance_Criteria-1e1e2e?style=for-the-badge&labelColor=f38ba8&color=181825)](#verified-acceptance-criteria)
+[![Match Scaling](https://img.shields.io/badge/Match_Scaling-1e1e2e?style=for-the-badge&labelColor=74c7ec&color=181825)](#match-scaling)
+[![Store Comparison](https://img.shields.io/badge/Store_Comparison-1e1e2e?style=for-the-badge&labelColor=94e2d5&color=181825)](#store-comparison)
 
 </div>
 
@@ -101,7 +103,7 @@ A cap of 0 means no duration limit. The Constrained profile (15 s cap) and the o
 ## Limitations
 
 - Memory figures come from the `sonik worker` process only. They do not include the `ffmpeg` and `fpcalc` child processes, which `--concurrency` limits and which use additional memory.
-- The number of signatures in the store during the analysis benchmarks is not reported. `match` time depends on that number; these results do not show how it scales.
+- The analysis benchmarks used a store with 5 signatures, so match time was negligible there; see Match Scaling for how it grows with store size.
 - Queued `p50` and `p95` latencies depend on submitting all 2,464 requests in one burst. They measure queue wait and are not the latency of a single request.
 - Profiles differ in more than one setting (workers and cap), so only profiles with the same cap can be compared directly.
 
@@ -112,3 +114,46 @@ A cap of 0 means no duration limit. The Constrained profile (15 s cap) and the o
 3. Concurrent `register` operations with and without pitch variants complete with 0 errors and valid atomic JSON store persistence.
 4. `sonik worker` peak RSS remains <= 51 MB up to 8 concurrent workers and <= 125 MB under 16-worker unlimited-duration burst stress. These figures cover the `sonik worker` process only (see Limitations).
 5. Short audio returning `Empty fingerprint` from `fpcalc` yields `has_sufficient_fingerprint: false` without error.
+
+## Match Scaling
+
+Synthetic matcher microbenchmarks run with `go test -run='^$' -bench='Benchmark(RankMatches|ScorePair)' -benchmem ./internal/fingerprint` (fixed seed `42`, `--min-overlap 8`, `--top-k 5`):
+
+- **Environment:** `goos: linux`, `goarch: amd64`, `cpu: Intel(R) Core(TM) i7-3770S CPU @ 3.10GHz`, `GOMAXPROCS: 8`, `Go: go1.26.2-X:nodwarf5 linux/amd64`.
+- **Profiles:** `realistic` (40-frame signature, 240-frame query) and `heavy` (250-frame signature, 100-frame query).
+
+### Per-Pair Cost (`BenchmarkScorePair`)
+
+| Profile | ns/op | ms/op | B/op | allocs/op |
+| :--- | ---: | ---: | ---: | ---: |
+| `realistic` (40 vs 240 frames) | 23675 | 0.0237 | 0 | 0 |
+| `heavy` (250 vs 100 frames) | 54395 | 0.0544 | 0 | 0 |
+
+### Store-Size Scaling (`BenchmarkRankMatches`)
+
+| Profile | Signatures | ns/op | ms/op | B/op | allocs/op |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `realistic` | 10 | 249306 | 0.25 | 2728 | 6 |
+| `realistic` | 100 | 2383908 | 2.38 | 22312 | 6 |
+| `realistic` | 1000 | 25301523 | 25.30 | 213546 | 6 |
+| `realistic` | 10000 | 252544464 | 252.54 | 2089516 | 6 |
+| `heavy` | 10 | 548355 | 0.55 | 2728 | 6 |
+| `heavy` | 100 | 5453611 | 5.45 | 22312 | 6 |
+| `heavy` | 1000 | 58693702 | 58.69 | 213544 | 6 |
+| `heavy` | 10000 | 610463874 | 610.46 | 2089512 | 6 |
+
+Match time grows linearly with the number of signatures: about 25 µs per signature in the realistic profile (0.25 ms at 10 signatures, 25.30 ms at 1,000, 252.54 ms at 10,000). At the store sizes in use today this cost is negligible compared to decoding and fingerprinting (about 130 ms per file), so no index is planned. If stores grow beyond a few thousand signatures, a candidate pre-filter should be designed first.
+
+See also: [Design: Local Matching](DESIGN_LOCAL_MATCHING.md).
+
+## Store Comparison
+
+Measured on the same environment as Match Scaling (`Intel(R) Core(TM) i7-3770S CPU @ 3.10GHz`, `8` logical cores, `go1.26.2-X:nodwarf5 linux/amd64`) using `go test -run '^$' -bench BenchmarkCompare -benchmem ./internal/engine` (`200 × 200` signatures of `250` frames):
+
+| `--concurrency` | Wall Time (`ns/op` equiv.) | B/op | allocs/op | Speedup |
+| :---: | ---: | ---: | ---: | ---: |
+| `1` | 5.53 s | 3,064,216 | 4,461 | 1.00× |
+| `4` | 1.79 s | 3,065,624 | 4,466 | 3.09× |
+| `8` | 1.45 s | 3,068,024 | 4,473 | 3.82× |
+
+Comparison cost grows with the product of the two store sizes.

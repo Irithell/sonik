@@ -42,17 +42,28 @@ In CLI mode an error makes the process exit with a non-zero status. In worker mo
 | :--- | :--- | :--- | :--- |
 | `ERR_INVALID_CONFIG` | Configuration | Configuration validation failed | Compare the values passed through flags and `SONIK_*` environment variables with the Configuration table in the [README](../README.md#configuration). |
 | `ERR_INVALID_INPUT` | Input | Missing, empty, unreadable, or oversized input | Confirm the file exists, is readable, is not empty, and is not larger than `--max-bytes` (default 26214400 bytes). |
-| `ERR_INVALID_REQUEST` | Input | Malformed JSON or unknown subcommand or `op` | CLI: check the subcommand name. Worker: check that each line is valid JSON and that `op` is `analyze`, `register`, `list`, or `remove`. |
+| `ERR_INVALID_REQUEST` | Input | Malformed JSON or unknown subcommand or `op` | CLI: check the subcommand name. Worker: check that each line is valid JSON and that `op` is `analyze`, `register`, `list`, `remove`, `version`, or `ping`. |
 | `ERR_NO_AUDIO_STREAM` | Input | Input contains no decodable audio stream | Confirm the file contains an audio track. |
 | `ERR_EXTRACTION_FAILED` | Processing | `ffmpeg` exited with a non-zero status | Run `ffmpeg` on the same file to read its error output. |
 | `ERR_FINGERPRINT_FAILED` | Processing | `fpcalc` failed for a reason other than a short input | Run `fpcalc` on the same audio to read its error output. A short input that produces `Empty fingerprint` is not an error (see [Notes on Short Audio](#notes-on-short-audio)). |
 | `ERR_FINGERPRINT_TOO_SHORT` | Processing | During `register`, the extracted frames are fewer than `--min-overlap` | Use a longer reference, or lower `--min-overlap` (lower values increase accidental matches on short clips). |
 | `ERR_PROCESS_TIMEOUT` | Processing | A subprocess exceeded `--timeout-ms` | Raise `--timeout-ms` (0 disables the limit) or lower `--max-seconds`. |
-| `ERR_DEPENDENCY_MISSING` | Environment | The `ffmpeg` or `fpcalc` binary was not found | Install the tool, or set `--ffmpeg` / `SONIK_FFMPEG_PATH` and `--fpcalc` / `SONIK_FPCALC_PATH`. See [Install](../README.md#install). |
-| `ERR_STORE_IO` | Storage | Store file read, marshal, or atomic rename failed | Check that the directory of the `--store` path is writable and has free space, and that the store file is valid JSON. |
+| `ERR_SHUTTING_DOWN` | Processing | The worker received `SIGINT` or `SIGTERM` before the request started or before it finished within `--shutdown-timeout-ms` | Resend the request to a running worker. |
+| `ERR_DEPENDENCY_MISSING` | Environment | The `ffmpeg` or `fpcalc` binary was not found, or a configured store directory does not exist or is not writable (during `doctor`) | Install the missing tool (or set `--ffmpeg`/`--fpcalc`) and verify each `--store` parent directory exists and is writable. See [Install](../README.md#install). |
+| `ERR_STORE_IO` | Storage | Store file read, marshal, atomic rename, or `doctor` readability/format check failed | Check that the `--store` directory is writable, has free space, and that existing store files match their expected `--store-format` without corruption. |
+| `ERR_STORE_LOCKED` | Storage | The store lock was not acquired within `--lock-timeout-ms` | Check for another `sonik` process holding the store; raise `--lock-timeout-ms`. |
 | `ERR_SIGNATURE_NOT_FOUND` | Storage | Signature ID is not present in the store | Get valid ids with `sonik list`. `remove` takes a signature `id`, not a label. |
+| `ERR_ID_CONFLICT` | Storage | Expanded signature ID already exists in the store, collides across variants in one `register` call, or conflicts during `import --on-conflict fail` | Add `{variant}` or `{rand}` to `--id-pattern`, use `--on-conflict skip` for `import`, or remove the conflicting signature first. |
 
 ## Notes on Short Audio
 
 - `analyze` does not raise `ERR_FINGERPRINT_TOO_SHORT`. When `fpcalc` returns `Empty fingerprint` or the frames are fewer than `--min-overlap`, the response is successful with `has_sufficient_fingerprint: false` and `top_match: null`.
 - `register` does raise `ERR_FINGERPRINT_TOO_SHORT` for the same condition, because a reference that is too short cannot be matched later.
+
+## Notes on `doctor` Precedence
+
+`sonik doctor` does not create missing store files or parent directories. When multiple checks fail, it reports the first applicable code in this order:
+
+1. `ERR_DEPENDENCY_MISSING` when `ffmpeg` or `fpcalc` is missing from `PATH` / configured paths.
+2. `ERR_DEPENDENCY_MISSING` when any store directory does not exist or is not writable.
+3. `ERR_STORE_IO` when an existing store file is unreadable, corrupted, or does not match the configured format.

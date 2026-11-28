@@ -20,7 +20,10 @@ const (
 	CodeProcessTimeout      Code = "ERR_PROCESS_TIMEOUT"
 	CodeDependencyMissing   Code = "ERR_DEPENDENCY_MISSING"
 	CodeStoreIO             Code = "ERR_STORE_IO"
+	CodeStoreLocked         Code = "ERR_STORE_LOCKED"
 	CodeSignatureNotFound   Code = "ERR_SIGNATURE_NOT_FOUND"
+	CodeIDConflict          Code = "ERR_ID_CONFLICT"
+	CodeShuttingDown        Code = "ERR_SHUTTING_DOWN"
 )
 
 // AppError pairs a [Code] with a message and an optional underlying cause.
