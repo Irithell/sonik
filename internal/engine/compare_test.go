@@ -71,10 +71,11 @@ func TestCompareStores_CasesFormatsAndConcurrency(t *testing.T) {
 	_ = os.Remove(jsonCopyPath + ".lock")
 	_ = os.Remove(emptyPath + ".lock")
 
-	// 1. Missing --a or --b across json, jsonl, sqlite must return ERR_INVALID_INPUT and create no files or sidecars.
+	// 1. Missing --a or --b across json, jsonl, sqlite must return ERR_INVALID_INPUT and leave the directory completely empty.
 	for _, ext := range []string{".json", ".jsonl", ".db"} {
-		missingA := filepath.Join(dir, "missing-a"+ext)
-		missingB := filepath.Join(dir, "missing-b"+ext)
+		missingDir := t.TempDir()
+		missingA := filepath.Join(missingDir, "missing-a"+ext)
+		missingB := filepath.Join(missingDir, "missing-b"+ext)
 
 		if _, err := CompareStores(CompareOptions{PathA: missingA, PathB: sqlitePath, Threshold: 0.85, MinOverlapFrames: 8}); serrors.ExtractCode(err) != serrors.CodeInvalidInput {
 			t.Fatalf("expected ERR_INVALID_INPUT for missing --a (%s), got %v", ext, err)
@@ -82,10 +83,9 @@ func TestCompareStores_CasesFormatsAndConcurrency(t *testing.T) {
 		if _, err := CompareStores(CompareOptions{PathA: jsonPath, PathB: missingB, Threshold: 0.85, MinOverlapFrames: 8}); serrors.ExtractCode(err) != serrors.CodeInvalidInput {
 			t.Fatalf("expected ERR_INVALID_INPUT for missing --b (%s), got %v", ext, err)
 		}
-		for _, p := range []string{missingA, missingA + ".lock", missingA + "-wal", missingA + "-shm", missingB, missingB + ".lock", missingB + "-wal", missingB + "-shm"} {
-			if _, statErr := os.Stat(p); !os.IsNotExist(statErr) {
-				t.Fatalf("missing compare path/sidecar %s must not be created", p)
-			}
+		entries, readErr := os.ReadDir(missingDir)
+		if readErr != nil || len(entries) != 0 {
+			t.Fatalf("expected empty directory %s after missing compare (%s), got entries=%v err=%v", missingDir, ext, entries, readErr)
 		}
 	}
 

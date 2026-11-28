@@ -1720,6 +1720,31 @@ func TestDoctorCLI_InspectsMultipleStoresWithoutCreatingMissingFiles(t *testing.
 	if got[3].Format != "sqlite" || got[3].Exists || got[3].Readable || got[3].Signatures != 0 {
 		t.Fatalf("unexpected missing store doctor entry: %+v", got[3])
 	}
+
+	// Mismatched format (JSON payload in .db file): doctor reports error without modifying or overwriting file.
+	badDBDir := t.TempDir()
+	badDB := filepath.Join(badDBDir, "wrong.db")
+	origContent := []byte(`{"version":2,"signatures":[]}`)
+	if err := os.WriteFile(badDB, origContent, 0o644); err != nil {
+		t.Fatalf("WriteFile badDB failed: %v", err)
+	}
+	badCfg := config.Default()
+	badCfg.FFmpegPath = ff
+	badCfg.FpcalcPath = fp
+	badCfg.Stores = config.SingleStore(badDB)
+	out.Reset()
+	if err := executeDoctorCLI(&badCfg, &out); err == nil {
+		t.Fatalf("expected doctor error for JSON payload inside .db file")
+	}
+	afterContent, err := os.ReadFile(badDB)
+	if err != nil || string(afterContent) != string(origContent) {
+		t.Fatalf("doctor modified wrong.db content: got %q err=%v", string(afterContent), err)
+	}
+	for _, sidecar := range []string{badDB + ".lock", badDB + "-wal", badDB + "-shm"} {
+		if _, statErr := os.Stat(sidecar); !os.IsNotExist(statErr) {
+			t.Fatalf("doctor must not create sidecar %s on format mismatch", sidecar)
+		}
+	}
 }
 
 func fmtLabel(i int) string {

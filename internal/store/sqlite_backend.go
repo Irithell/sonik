@@ -113,7 +113,56 @@ func (b *sqliteBackend) ensureOpen(ctx context.Context) (*sql.DB, error) {
 	return b.db, nil
 }
 
+func acquireSQLiteConn(ctx context.Context, db *sql.DB, lockTimeout time.Duration) (*sql.Conn, error) {
+	deadline := time.Time{}
+	if lockTimeout > 0 {
+		deadline = time.Now().Add(lockTimeout)
+	}
+	for {
+		conn, err := db.Conn(ctx)
+		if err == nil {
+			return conn, nil
+		}
+		if ctx.Err() != nil {
+			return nil, serrors.Wrap(serrors.CodeStoreLocked, "SQLite connection interrupted by context", ctx.Err())
+		}
+		if !isSQLiteBusyErr(err) {
+			return nil, serrors.Wrap(serrors.CodeStoreIO, "failed to acquire SQLite connection", err)
+		}
+		if lockTimeout > 0 && !time.Now().Before(deadline) {
+			return nil, serrors.Wrap(serrors.CodeStoreLocked, fmt.Sprintf("timed out waiting %v for SQLite lock", lockTimeout), err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, serrors.Wrap(serrors.CodeStoreLocked, "SQLite connection interrupted by context", ctx.Err())
+		case <-time.After(15 * time.Millisecond):
+		}
+	}
+}
+
 func (b *sqliteBackend) initSchema(ctx context.Context, db *sql.DB) error {
+	conn, err := acquireSQLiteConn(ctx, db, b.lockTimeout)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	// Fast path: skip write lock if schema is already initialized.
+	var rawVersion string
+	if err := conn.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&rawVersion); err == nil {
+		return checkSchemaVersion(rawVersion)
+	}
+
+	if err := beginImmediate(ctx, conn, b.lockTimeout); err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), `ROLLBACK`)
+		}
+	}()
+
 	ddl := `
 CREATE TABLE IF NOT EXISTS signatures (
   id TEXT PRIMARY KEY,
@@ -128,14 +177,25 @@ CREATE TABLE IF NOT EXISTS meta (
   value TEXT NOT NULL
 );
 INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '2');`
-	if _, err := db.ExecContext(ctx, ddl); err != nil {
+	if _, err := conn.ExecContext(ctx, ddl); err != nil {
 		return mapSQLiteErr(err, "failed to initialize SQLite schema")
 	}
 
-	var rawVersion string
-	if err := db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&rawVersion); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&rawVersion); err != nil {
 		return mapSQLiteErr(err, "failed to read SQLite schema_version")
 	}
+	if err := checkSchemaVersion(rawVersion); err != nil {
+		return err
+	}
+
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		return mapSQLiteErr(err, "failed to commit SQLite schema initialization")
+	}
+	committed = true
+	return nil
+}
+
+func checkSchemaVersion(rawVersion string) error {
 	ver, err := strconv.Atoi(strings.TrimSpace(rawVersion))
 	if err != nil {
 		return serrors.Wrap(serrors.CodeStoreIO, fmt.Sprintf("invalid SQLite schema_version %q", rawVersion), err)
@@ -511,17 +571,13 @@ func beginImmediate(ctx context.Context, conn *sql.Conn, lockTimeout time.Durati
 		if !isSQLiteBusyErr(err) {
 			return serrors.Wrap(serrors.CodeStoreIO, "failed to start SQLite transaction", err)
 		}
-		// busy_timeout already waited inside SQLite when lockTimeout > 0; if expired or 0, check deadline.
 		if lockTimeout > 0 && !time.Now().Before(deadline) {
-			return serrors.Wrap(serrors.CodeStoreLocked, fmt.Sprintf("timed out waiting %v for SQLite lock", lockTimeout), err)
-		}
-		if lockTimeout > 0 {
 			return serrors.Wrap(serrors.CodeStoreLocked, fmt.Sprintf("timed out waiting %v for SQLite lock", lockTimeout), err)
 		}
 		select {
 		case <-ctx.Done():
 			return serrors.Wrap(serrors.CodeStoreLocked, "SQLite lock interrupted by context", ctx.Err())
-		case <-time.After(20 * time.Millisecond):
+		case <-time.After(15 * time.Millisecond):
 		}
 	}
 }
