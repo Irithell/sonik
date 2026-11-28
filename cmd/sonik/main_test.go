@@ -1313,3 +1313,63 @@ func TestRegisterCLI_AndWorkerWarningsOmittedWhenEmpty(t *testing.T) {
 		t.Fatalf("expected OK=true with WARN_POSSIBLE_DUPLICATE, got %+v", resp)
 	}
 }
+
+func TestWorkerLoop_RegisterIDPattern(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "worker-idpattern.json")
+	cfg.IDPattern = "startup-{label}-{variant}"
+	cfg.DupThreshold = 0
+
+	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	b64 := base64.StdEncoding.EncodeToString([]byte("audio-bytes"))
+	input := strings.Join([]string{
+		fmt.Sprintf(`{"id":"override","op":"register","audio_base64":%q,"label":"x","pitch_shifts":[2,-2,0],"id_pattern":"req-{label}-{variant}"}`, b64),
+		fmt.Sprintf(`{"id":"bad","op":"register","audio_base64":%q,"label":"x","id_pattern":"{unknown}"}`, b64),
+		fmt.Sprintf(`{"id":"default","op":"register","audio_base64":%q,"label":"y"}`, b64),
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	code, err := runWorkerLoop(context.Background(), nil, nil, strings.NewReader(input), &out, analyzer, workerLoopOptions{
+		maxConcurrency:  1,
+		maxInputBytes:   cfg.MaxInputBytes,
+		shutdownTimeout: cfg.ShutdownTimeout,
+	})
+	if err != nil || code != 0 {
+		t.Fatalf("runWorkerLoop failed: code=%d err=%v", code, err)
+	}
+
+	byID := make(map[string]workerResponse)
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var r workerResponse
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatalf("invalid JSON %q: %v", line, err)
+		}
+		byID[r.ID] = r
+	}
+
+	if !byID["override"].OK {
+		t.Fatalf("expected override request to succeed, got %+v", byID["override"])
+	}
+	rawOverride, _ := json.Marshal(byID["override"].Data)
+	for _, want := range []string{"req-x-pitch-p2", "req-x-pitch-m2", "req-x-original"} {
+		if !strings.Contains(string(rawOverride), want) {
+			t.Fatalf("expected %q in worker register response: %s", want, rawOverride)
+		}
+	}
+
+	if byID["bad"].OK || byID["bad"].Error == nil || byID["bad"].Error.Code != serrors.CodeInvalidConfig {
+		t.Fatalf("expected ERR_INVALID_CONFIG for invalid worker id_pattern, got %+v", byID["bad"])
+	}
+
+	if !byID["default"].OK {
+		t.Fatalf("expected default pattern request to succeed, got %+v", byID["default"])
+	}
+	rawDefault, _ := json.Marshal(byID["default"].Data)
+	if !strings.Contains(string(rawDefault), "startup-y-original") {
+		t.Fatalf("expected startup pattern applied when id_pattern omitted, got %s", rawDefault)
+	}
+}

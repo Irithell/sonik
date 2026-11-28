@@ -60,7 +60,7 @@ Typical uses:
 | Reference | The audio file you register with `sonik register`. |
 | Signature | One stored entry: the fingerprint of one variant of one reference. Each signature has its own `id`. |
 | Label | The name given with `--label`. All signatures created from one reference share the same label. |
-| Variant | `original`, or `pitch:<semitones>` for a pitch-shifted copy generated at registration time. |
+| Variant | `original` or `pitch:<signed semitones>` (e.g., `pitch:+2`, `pitch:-2`) for a pitch-shifted copy generated at registration time. |
 | Frame | One 32-bit Chromaprint sub-fingerprint. Roughly 1 frame per 0.12 s of audio after a warm-up at the start. |
 | Query | The audio file passed to `sonik analyze`. |
 
@@ -218,7 +218,7 @@ cat ./reference.ogg | ./bin/sonik register --store ./signatures.json --label ale
     {
       "id": "7f3b1e0c5a9d4e268b2c0d91e4f5a6b7",
       "label": "alert-sample",
-      "variant": "pitch:2",
+      "variant": "pitch:+2",
       "created_at": "2026-11-27T18:36:04Z",
       "duration_seconds": 5.07,
       "fingerprint": [1962738411, 2870641305]
@@ -243,8 +243,8 @@ If the newly registered audio has similarity `>= --dup-threshold` (default `0.85
 | `{hash}` | First 16 hex characters of the fingerprint SHA-256 |
 | `{hash:N}` | First `N` hex characters of the fingerprint SHA-256 (`1 <= N <= 64`) |
 | `{label}` | Slugified label (`a-z0-9` with Latin-1 accent transliteration, `-` separator) |
-| `{variant}` | Variant with characters outside `A-Za-z0-9._` replaced by `-` |
-| `{filename}` | Base filename without extension (`stdin` for stdin, `buffer` for `audio_base64`) |
+| `{variant}` | Signed variant token (`:`→`-`; `+`/`-` after `:`→`p`/`m`; other `+`→`_`; other outside `A-Za-z0-9._`→`-`; e.g., `pitch:+2`→`pitch-p2`, `pitch:-2`→`pitch-m2`, `pitch:+2+tempo:1.15`→`pitch-p2_tempo-1.15`) |
+| `{filename}` | Base filename without extension (`stdin` for stdin, `buffer` for `audio_base64`), with characters outside `A-Za-z0-9._` replaced by `-` |
 | `{year}`, `{month}`, `{day}`, `{hour}`, `{minute}`, `{second}` | UTC date/time components (`YYYY`, `MM`, `DD`, `HH`, `MM`, `SS`) |
 | `{date}`, `{time}`, `{datetime}` | `YYYYMMDD`, `HHMMSS`, `YYYYMMDDTHHMMSSZ` (UTC) |
 | `{unix}`, `{unix_ms}` | Unix timestamp in seconds or milliseconds |
@@ -252,7 +252,7 @@ If the newly registered audio has similarity `>= --dup-threshold` (default `0.85
 | Pattern | Possible `id` |
 | :--- | :--- |
 | `{rand}` (default) | `a0d299d50598a3e4cbbd92d02c769631` |
-| `{label}-{variant}` | `alert-sample-pitch--2` |
+| `{label}-{variant}` | `alert-sample-pitch-m2`, `alert-sample-pitch-p2` |
 | `{date}-{label}-{variant}-{rand:6}` | `20261128-alert-sample-original-3fa9c1` |
 | `{label}-{hash:8}` | `alert-sample-9c41d7e2` |
 | `{filename}_{unix}` | `reference_1796000000` |
@@ -298,7 +298,7 @@ cat ./input.ogg | ./bin/sonik analyze --store ./signatures.json -
       {
         "signature_id": "7f3b1e0c5a9d4e268b2c0d91e4f5a6b7",
         "label": "alert-sample",
-        "variant": "pitch:2",
+        "variant": "pitch:+2",
         "similarity": 0.6102,
         "offset_frames": 5,
         "overlap_frames": 17
@@ -426,7 +426,7 @@ Example: the `analyze` response above has `has_sufficient_fingerprint: true`, si
 | :--- | :--- | :--- |
 | `signature_id` | `string` | Unique identifier of the matched signature in the store |
 | `label` | `string` | User-assigned label provided during `register` |
-| `variant` | `string` | Registered variant identifier: `original` or `pitch:<semitones>` |
+| `variant` | `string` | Registered variant identifier: `original` or `pitch:<signed semitones>` (e.g., `pitch:+2`, `pitch:-2`) |
 | `similarity` | `float` | Bit-level Hamming similarity in [0.0, 1.0]; 0.55 – 0.68 is noise floor, >= 0.85 is a strong match |
 | `offset_frames` | `int` | Frame shift that produced the best alignment; positive means the query has leading audio before the matched segment, negative means the query starts after the reference start Example: 3 means the query has about 3 frames (about 0.36 s) of audio before the part that matches the start of the reference. |
 | `overlap_frames` | `int` | Number of aligned frames compared at `offset_frames` |
@@ -471,7 +471,7 @@ Example: the `analyze` response above has `has_sufficient_fingerprint: true`, si
 | :--- | :--- | :--- |
 | `id` | `string` | Generated hex identifier used by `remove` |
 | `label` | `string` | Label assigned via `--label` |
-| `variant` | `string` | `original` or `pitch:<semitones>` |
+| `variant` | `string` | `original` or `pitch:<signed semitones>` (e.g., `pitch:+2`, `pitch:-2`) |
 | `created_at` | `string` | UTC RFC 3339 registration timestamp |
 | `duration_seconds` | `float` | Analyzed duration of the reference audio |
 | `fingerprint` | `uint32[]` | Stored Chromaprint sub-fingerprints |

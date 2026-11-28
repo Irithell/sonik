@@ -40,8 +40,8 @@ func TestIDPattern_AllPlaceholdersAndEscapes(t *testing.T) {
 		{"hash:8", "{hash:8}", "a", "original", "f", fullHash[:8], ""},
 		{"label latin1", "{label}", "Alerta Sonoro Ção", "original", "f", "alerta-sonoro-cao", ""},
 		{"label empty slug", "{label}", "!!!", "original", "f", "unnamed", ""},
-		{"variant", "{variant}", "a", "pitch:-2", "f", "pitch--2", ""},
-		{"filename", "{filename}", "a", "original", "my clip!v1", "my-clip-v1", ""},
+		{"variant", "{variant}", "a", "pitch:-2", "f", "pitch-m2", ""},
+		{"filename", "{filename}", "a", "original", "a+b-c", "a-b-c", ""},
 		{"year", "{year}", "a", "original", "f", "2026", ""},
 		{"month", "{month}", "a", "original", "f", "11", ""},
 		{"day", "{day}", "a", "original", "f", "28", ""},
@@ -160,7 +160,7 @@ func TestRegister_ClockOnceAndConflictsAndRandomRetry(t *testing.T) {
 			Data:       []byte("audio"),
 			SourceName: "clip",
 		}, "Alerta Ção", RegisterOptions{
-			PitchShiftsSemitones: []float64{-2, 0},
+			PitchShiftsSemitones: []float64{-2, 0, 2},
 			IDPattern:            "{unix}-{label}-{variant}",
 		})
 		if err != nil {
@@ -169,8 +169,8 @@ func TestRegister_ClockOnceAndConflictsAndRandomRetry(t *testing.T) {
 		if calls != 1 {
 			t.Fatalf("expected clock read once per register call, got %d", calls)
 		}
-		if len(sigs) != 2 {
-			t.Fatalf("expected 2 variants, got %d", len(sigs))
+		if len(sigs) != 3 {
+			t.Fatalf("expected 3 variants, got %d", len(sigs))
 		}
 		for _, s := range sigs {
 			if s.CreatedAt != sigs[0].CreatedAt {
@@ -353,4 +353,74 @@ func TestEngineHelperProcess(t *testing.T) {
 		os.Exit(1)
 	}
 	os.Exit(0)
+}
+
+func TestSanitizeVariantAndFilename_TableAndInjectivity(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"original", "original"},
+		{"pitch:+2", "pitch-p2"},
+		{"pitch:-2", "pitch-m2"},
+		{"pitch:+2.5", "pitch-p2.5"},
+		{"pitch:-0.5", "pitch-m0.5"},
+		{"tempo:1.15", "tempo-1.15"},
+		{"pitch:+2+tempo:1.15", "pitch-p2_tempo-1.15"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.input, func(t *testing.T) {
+			if got := sanitizeVariantToken(tc.input); got != tc.want {
+				t.Fatalf("sanitizeVariantToken(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+
+	// Injectivity across ±2, ±2.5, ±0.5, and original.
+	variants := []string{"original", "pitch:+2", "pitch:-2", "pitch:+2.5", "pitch:-2.5", "pitch:+0.5", "pitch:-0.5"}
+	seen := make(map[string]string, len(variants))
+	for _, v := range variants {
+		out := sanitizeVariantToken(v)
+		if prev, exists := seen[out]; exists {
+			t.Fatalf("collision between %q and %q -> %q", prev, v, out)
+		}
+		seen[out] = v
+	}
+
+	// {filename} retains general sanitization rule.
+	if got := sanitizeFilenameToken(SourceNameFromPath("a+b-c.ogg")); got != "a-b-c" {
+		t.Fatalf("expected a-b-c for {filename}, got %q", got)
+	}
+}
+
+func TestRegister_IDPatternVariantSignedPitch(t *testing.T) {
+	cfg := config.Default()
+	cfg.StorePath = filepath.Join(t.TempDir(), "signed-pitch.json")
+	a, err := NewWithExtractor(cfg, &fakeExtractor{
+		fpBytes: []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+
+	sigs, err := a.Register(context.Background(), AudioSource{
+		Data:       []byte("audio"),
+		SourceName: "clip",
+	}, "x", RegisterOptions{
+		PitchShiftsSemitones: []float64{2, -2, 0},
+		IDPattern:            "{label}-{variant}",
+	})
+	if err != nil {
+		t.Fatalf("Register failed: %v", err)
+	}
+	if len(sigs) != 3 {
+		t.Fatalf("expected 3 signatures, got %d", len(sigs))
+	}
+	gotIDs := []string{sigs[0].ID, sigs[1].ID, sigs[2].ID}
+	wantIDs := []string{"x-pitch-p2", "x-pitch-m2", "x-original"}
+	for i := range wantIDs {
+		if gotIDs[i] != wantIDs[i] {
+			t.Fatalf("sig[%d].ID = %q, want %q (all=%v)", i, gotIDs[i], wantIDs[i], gotIDs)
+		}
+	}
 }

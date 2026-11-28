@@ -66,7 +66,7 @@ The `-t` option is omitted when `--max-seconds` is 0.
 
 ## Processing Pipeline (`register`)
 
-`register` creates one signature for each value in the pitch shift list (`--pitch-shifts` on the CLI, `pitch_shifts` in the worker). The value `0` creates the `original` variant. Registration fails with `ERR_FINGERPRINT_TOO_SHORT` when the extracted frames are fewer than `--min-overlap`. The new signatures are written to the store with the atomic persistence described in [Algorithmic Details](#algorithmic-details), item 5.
+`register` creates one signature for each value in the pitch shift list (`--pitch-shifts` on the CLI, `pitch_shifts` in the worker). The value `0` creates the `original` variant; non-zero shifts produce `pitch:<signed semitones>` (for example `pitch:+2`, `pitch:-2`). Registration fails with `ERR_FINGERPRINT_TOO_SHORT` when the extracted frames are fewer than `--min-overlap`. The new signatures are written to the store with the atomic persistence described in [Algorithmic Details](#algorithmic-details), item 5.
 
 For each non-zero shift in semitones, `ffmpeg` decodes the input with the audio filter `asetrate=48000*factor,aresample=48000,atempo=1/factor` (where `factor = 2^(semitones/12)`), transposing pitch while preserving duration, and pipes the resulting 16 kHz mono `s16le` PCM to `fpcalc`.
 

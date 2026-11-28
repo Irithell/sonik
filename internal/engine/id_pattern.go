@@ -226,13 +226,13 @@ func (t idTemplate) expand(in idExpandInput) (string, error) {
 		case tokenLabel:
 			out.WriteString(slugifyLabel(in.Label))
 		case tokenVariant:
-			out.WriteString(sanitizeIDToken(in.Variant))
+			out.WriteString(sanitizeVariantToken(in.Variant))
 		case tokenFilename:
 			name := in.Filename
 			if name == "" {
 				name = "buffer"
 			}
-			out.WriteString(sanitizeIDToken(name))
+			out.WriteString(sanitizeFilenameToken(name))
 		case tokenYear:
 			out.WriteString(fmt.Sprintf("%04d", utc.Year()))
 		case tokenMonth:
@@ -321,7 +321,31 @@ func transliterateLatin1(r rune) rune {
 	}
 }
 
-func sanitizeIDToken(s string) string {
+func sanitizeVariantToken(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		prevIsColon := i > 0 && s[i-1] == ':'
+		switch {
+		case c == ':':
+			b.WriteByte('-')
+		case prevIsColon && c == '+':
+			b.WriteByte('p')
+		case prevIsColon && c == '-':
+			b.WriteByte('m')
+		case c == '+':
+			b.WriteByte('_')
+		case (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_':
+			b.WriteByte(c)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+func sanitizeFilenameToken(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for i := 0; i < len(s); i++ {
