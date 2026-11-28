@@ -408,6 +408,25 @@ On `stdin` EOF the worker stops reading, finishes all already-read requests with
 
 See [Architecture and Protocol](docs/ARCHITECTURE.md#worker-protocol-sonik-worker) for every operation, its fields, and more examples.
 
+### Environment Check (`doctor`)
+
+```bash
+./bin/sonik doctor --store ./signatures.json
+```
+
+`doctor` inspects external dependencies (`ffmpeg`, `fpcalc`) and every configured `--store` without creating missing store files, directories, or lock sidecars. Each entry in `data.stores[]` reports:
+
+| Field | Meaning |
+| :--- | :--- |
+| `format` | Resolved backend format (`json`, `jsonl`, or `sqlite`) |
+| `exists` | `true` if the store file exists on disk, `false` otherwise |
+| `readable` | `true` when the existing file opens and parses cleanly (including an empty JSON file); `false` when `exists` is `false`, the path is a directory, or validation fails |
+| `writable` | `true` when the store's parent directory exists and a temporary probe file can be written and removed; `false` otherwise |
+| `schema_version` | Schema integer (`1` or `2` for non-empty `json`, `2` for `sqlite`); omitted when missing, empty JSON, or `jsonl` |
+| `signatures` | Count of decoded signatures (`0` when missing, empty, or unreadable) |
+
+A missing store file (`exists: false`, `readable: false`, `signatures: 0`) does **not** return an error as long as `ffmpeg`, `fpcalc`, and its parent directory (`writable: true`) are healthy.
+
 ### Error Output
 
 ```json
@@ -535,7 +554,7 @@ Example: the `analyze` response above has `has_sufficient_fingerprint: true`, si
 2. Run the tests with the race detector: `go test -race ./...`. The test suite uses a fake media extractor, so `ffmpeg` and `fpcalc` are not required.
 3. Optional corpus check: set `SONIK_GOLDEN_DIR` to a directory with your own audio files and the expected-results files described in `internal/fingerprint/testdata/README.md`.
 4. Benchmarks: `go test -run '^$' -bench . -benchmem ./internal/fingerprint ./internal/engine`. Results are in [Benchmarks](docs/BENCHMARKS.md).
-5. Analysis scripts live in `scripts/`. `scripts/tempo_experiment.sh` measures similarity under speed changes; see [Tempo Experiment](docs/EXPERIMENT_TEMPO.md).
+5. Analysis and installer tests live in `scripts/`: `scripts/tempo_experiment.sh` measures similarity under speed changes (see [Tempo Experiment](docs/EXPERIMENT_TEMPO.md)), and `scripts/test_install.sh` tests `install.sh` offline against stubbed fixtures.
 6. Open an issue or pull request describing the change and test coverage.
 
 ## License

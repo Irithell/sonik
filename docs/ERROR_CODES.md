@@ -60,9 +60,11 @@ In CLI mode an error makes the process exit with a non-zero status. In worker mo
 - `analyze` does not raise `ERR_FINGERPRINT_TOO_SHORT`. When `fpcalc` returns `Empty fingerprint` or the frames are fewer than `--min-overlap`, the response is successful with `has_sufficient_fingerprint: false` and `top_match: null`.
 - `register` does raise `ERR_FINGERPRINT_TOO_SHORT` for the same condition, because a reference that is too short cannot be matched later.
 
-## Notes on `doctor` Precedence
+## Notes on `doctor` Precedence and Store Fields
 
-`sonik doctor` does not create missing store files or parent directories. When multiple checks fail, it reports the first applicable code in this order:
+`sonik doctor` does not create missing store files or parent directories. A non-existent store file (`exists: false`, `readable: false`, `signatures: 0`) does **not** raise an error when dependencies and directory writability pass. Each `stores[]` entry reports `format` (`json`, `jsonl`, or `sqlite`), `exists`, `readable` (`false` when missing, a directory, or invalid), `writable` (parent directory exists and accepts a temporary probe file), `signatures`, and `schema_version` (when applicable for `json` and `sqlite`).
+
+When multiple checks fail, `doctor` reports the first applicable code in this order:
 
 1. `ERR_DEPENDENCY_MISSING` when `ffmpeg` or `fpcalc` is missing from `PATH` / configured paths.
 2. `ERR_DEPENDENCY_MISSING` when any store directory does not exist or is not writable.
