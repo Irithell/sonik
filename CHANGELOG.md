@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `P3.4`: Design note `docs/DESIGN_LOCAL_MATCHING.md` comparing `--tempo-shifts` (`P3.3`) against local sub-window matching using measured `json`/`sqlite` signature sizes and `P3.1` per-pair scan costs.
 - `P3.2`: Matcher golden regression fixtures in `internal/fingerprint/testdata/golden_cases.json` (plus multi-store out-of-`top_k` margin golden test and optional `SONIK_GOLDEN_DIR` corpus integration test).
 - `P3.1`: `BenchmarkRankMatches` (`realistic` and `heavy` profiles, 10–10,000 signatures) and `BenchmarkScorePair` in `internal/fingerprint`, plus measured scaling results in `docs/BENCHMARKS.md`.
 - `P2.4`: Read-only directional `sonik compare --a <path> --b <path> [--threshold 0.85]` CLI command using `fingerprint.ScorePair` and `--concurrency` workers.
