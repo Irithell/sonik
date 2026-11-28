@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `P2.4`: Read-only directional `sonik compare --a <path> --b <path> [--threshold 0.85]` CLI command using `fingerprint.ScorePair` and `--concurrency` workers.
 - `P2.3`: Multiple `--store` (`[alias=]path`, or `SONIK_STORE_PATH` separated by `os.PathListSeparator`) for unified `analyze` and `list`, worker `stores`/`store` routing, and merged `distinct_label_margin` over all scores before `--top-k` truncation.
 - `P2.2`: `jsonl` and pure-Go `sqlite` (`modernc.org/sqlite`) store backends, `--store-format` (`SONIK_STORE_FORMAT`), `Backend.AddSkipExisting`, and `sonik export` / `sonik import` commands with atomic export and `--on-conflict fail|skip`.
 - `P2.6`: Duplicate similarity detection on `register` via `--dup-threshold` (`SONIK_DUP_THRESHOLD`, default `0.85`), emitting top-level `warnings` with `WARN_POSSIBLE_DUPLICATE` without failing registration.

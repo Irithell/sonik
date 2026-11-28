@@ -116,6 +116,8 @@ func main() {
 		err = runExport(&cfg, logger, args)
 	case "import":
 		err = runImport(&cfg, logger, args)
+	case "compare":
+		err = runCompare(&cfg, args)
 	case "worker":
 		err = runWorker(&cfg, logger, args)
 	default:
@@ -156,6 +158,7 @@ COMMANDS:
     remove   [flags] (--id <id> | --label <name>)  Remove signatures by ID or label
     export   [flags] --out <path>            Export store signatures to JSON, JSONL, or SQLite
     import   [flags] --in <path>             Import signatures from JSON, JSONL, or SQLite
+    compare  [flags] --a <path> --b <path>   Compare signatures in store A against store B
     worker   [flags]                         Run persistent JSON-lines worker on stdin/stdout
     doctor   [flags]                         Verify ffmpeg, fpcalc, and store directory access
     update                                   Download and install the latest sonik release
@@ -742,6 +745,43 @@ func executeImportCLI(pretty bool, analyzer *engine.Analyzer, out io.Writer, inP
 			"skipped":  skipped,
 		},
 	}, pretty)
+	return nil
+}
+
+func runCompare(cfg *config.Config, args []string) error {
+	fs := flag.NewFlagSet("compare", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	bindCommonFlags(fs, cfg)
+
+	var pathA string
+	var pathB string
+	threshold := 0.85
+	fs.StringVar(&pathA, "a", "", "source store A path")
+	fs.StringVar(&pathB, "b", "", "target store B path")
+	fs.Float64Var(&threshold, "threshold", threshold, "minimum similarity threshold in [0.0, 1.0]")
+
+	if err := fs.Parse(args); err != nil {
+		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid compare flags", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return serrors.Wrap(serrors.CodeInvalidConfig, "invalid configuration", err)
+	}
+
+	return executeCompareCLI(cfg.Pretty, os.Stdout, engine.CompareOptions{
+		PathA:            pathA,
+		PathB:            pathB,
+		Threshold:        threshold,
+		MinOverlapFrames: cfg.MinOverlapFrames,
+		Concurrency:      cfg.MaxConcurrency,
+	})
+}
+
+func executeCompareCLI(pretty bool, out io.Writer, opts engine.CompareOptions) error {
+	res, err := engine.CompareStores(opts)
+	if err != nil {
+		return err
+	}
+	writeJSON(out, cliResponse{OK: true, Data: res}, pretty)
 	return nil
 }
 

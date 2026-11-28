@@ -44,7 +44,8 @@ internal/store/sqlite_backend.go Pure-Go SQLite backend (modernc.org/sqlite, WAL
 internal/store/lock_unix.go      Unix flock implementation (//go:build unix)
 internal/store/lock_windows.go   Windows LockFileEx implementation (//go:build windows)
 internal/store/store.go        sync.RWMutex in-memory cache with auto-reload delegating to Backend
-internal/engine/analyzer.go  Register, Analyze, List, and Remove orchestration
+internal/engine/analyzer.go  Register, Analyze, List, Remove, Export, and Import orchestration
+internal/engine/compare.go   Read-only directional multi-goroutine store comparison (`sonik compare`)
 ```
 
 ## Processing Pipeline (`analyze`)

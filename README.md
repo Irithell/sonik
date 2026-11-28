@@ -366,7 +366,15 @@ In this example `distinct_label_margin` is 0.2951 because the best signature of 
 ./bin/sonik import --store ./signatures.db --in ./backup.jsonl [--in-format auto|json|jsonl|sqlite] [--on-conflict fail|skip]
 ```
 
-Supported extensions under `--store-format auto` are `.jsonl` (`jsonl`), `.db`/`.sqlite`/`.sqlite3` (`sqlite`), and `.json` or any other extension (`json`). `export` writes atomically to `--out` (`ERR_INVALID_INPUT` if `--out` matches `--store` or already exists without `--overwrite`). `import` loads signatures from `--in` into `--store` using `--on-conflict fail` (atomic `ERR_ID_CONFLICT` rollback) or `skip` (`{"imported":N,"skipped":M}`).
+Supported extensions under `--store-format auto` are `.jsonl` (`jsonl`), `.db`/`.sqlite`/`.sqlite3` (`sqlite`), and `.json` or any other extension (`json`). `export` writes atomically to `--out` (`ERR_INVALID_INPUT` if `--out` matches `--store` or already exists without `--overwrite`). `import` loads signatures from `--in` into `--store` using `--on-conflict fail` (atomic `ERR_ID_CONFLICT` rollback) or `skip` (`{"imported":N,"skipped":M}`). `export`, `import`, `register`, and `remove` require a single `--store`.
+
+### Compare Stores
+
+```bash
+./bin/sonik compare --a ./primary.json --b ./secondary.db [--threshold 0.85] [--min-overlap 8]
+```
+
+`compare` is read-only and CLI-only (no worker op). It directionally compares each signature in `--a` against its best match in `--b` above `--threshold` (`[0.0, 1.0]`, default `0.85`), returning `compared` counts and sorted `pairs` (`a`, `b`, `similarity`, `offset_frames`, `overlap_frames`). Passing the same path for `--a` and `--b` skips self-pairs (`a.signature_id == b.signature_id`) to detect internal duplicates.
 
 ### Persistent Worker Mode
 

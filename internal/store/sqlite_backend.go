@@ -280,6 +280,69 @@ func (b *sqliteBackend) insertBatch(ctx context.Context, sigs []fingerprint.Sign
 	return len(toInsert), skipped, nil
 }
 
+func readOnlySQLiteSignatures(filePath string) ([]fingerprint.Signature, error) {
+	b := newSQLiteBackend(filePath, 0)
+	if _, err := b.verifyHeaderIfExists(); err != nil {
+		return nil, err
+	}
+
+	info, err := os.Stat(filePath)
+	if err == nil && info.Size() == 0 {
+		return []fingerprint.Signature{}, nil
+	}
+
+	absPath, err := filepath.Abs(filePath)
+	if err != nil {
+		absPath = filePath
+	}
+	dsn := "file:" + filepath.ToSlash(absPath) + "?mode=ro"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, serrors.Wrap(serrors.CodeStoreIO, "failed to open SQLite database read-only", err)
+	}
+	defer db.Close()
+
+	var rawVersion string
+	if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&rawVersion); err != nil {
+		return nil, mapSQLiteErr(err, "failed to read SQLite schema_version")
+	}
+	ver, err := strconv.Atoi(strings.TrimSpace(rawVersion))
+	if err != nil {
+		return nil, serrors.Wrap(serrors.CodeStoreIO, fmt.Sprintf("invalid SQLite schema_version %q", rawVersion), err)
+	}
+	if ver > currentSchemaVersion {
+		return nil, serrors.New(
+			serrors.CodeStoreIO,
+			fmt.Sprintf("store schema version %d was written by a newer sonik", ver),
+		)
+	}
+
+	rows, err := db.Query(`SELECT id, label, variant, created_at, duration_seconds, fingerprint FROM signatures ORDER BY rowid ASC`)
+	if err != nil {
+		return nil, mapSQLiteErr(err, "failed to query SQLite signatures")
+	}
+	defer rows.Close()
+
+	sigs := make([]fingerprint.Signature, 0)
+	for rows.Next() {
+		var sig fingerprint.Signature
+		var blob []byte
+		if err := rows.Scan(&sig.ID, &sig.Label, &sig.Variant, &sig.CreatedAt, &sig.DurationSeconds, &blob); err != nil {
+			return nil, mapSQLiteErr(err, "failed to scan SQLite signature")
+		}
+		fp, fpErr := unpackFingerprint(blob)
+		if fpErr != nil {
+			return nil, fpErr
+		}
+		sig.Fingerprint = fp
+		sigs = append(sigs, sig)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapSQLiteErr(err, "failed to iterate SQLite signatures")
+	}
+	return sigs, nil
+}
+
 func (b *sqliteBackend) Remove(ctx context.Context, ids []string) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil

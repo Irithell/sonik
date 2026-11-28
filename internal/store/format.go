@@ -2,11 +2,13 @@ package store
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	serrors "github.com/Irithell/sonik/internal/errors"
+	"github.com/Irithell/sonik/internal/fingerprint"
 )
 
 // Format identifies a signature store serialization backend.
@@ -67,6 +69,37 @@ func NewBackend(filePath string, format Format, lockTimeout time.Duration) (Back
 		return newJSONLBackend(filePath, lockTimeout), nil
 	case FormatSQLite:
 		return newSQLiteBackend(filePath, lockTimeout), nil
+	default:
+		return nil, serrors.New(serrors.CodeInvalidConfig, fmt.Sprintf("unsupported store format %q", resolved))
+	}
+}
+
+// ReadOnlySignatures loads signatures from an existing store file without creating files or .lock sidecars.
+func ReadOnlySignatures(filePath string, format Format) ([]fingerprint.Signature, error) {
+	info, err := os.Stat(filePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, serrors.New(serrors.CodeInvalidInput, fmt.Sprintf("store file %s does not exist", filePath))
+		}
+		return nil, serrors.Wrap(serrors.CodeInvalidInput, fmt.Sprintf("failed to stat store file %s", filePath), err)
+	}
+	if info.IsDir() {
+		return nil, serrors.New(serrors.CodeInvalidInput, fmt.Sprintf("store path %s is a directory", filePath))
+	}
+
+	resolved, err := ResolveFormat(format, filePath)
+	if err != nil {
+		return nil, err
+	}
+	switch resolved {
+	case FormatJSON:
+		sigs, _, err := newJSONBackend(filePath, 0).readFromDisk()
+		return sigs, err
+	case FormatJSONL:
+		sigs, _, err := newJSONLBackend(filePath, 0).readFromDisk()
+		return sigs, err
+	case FormatSQLite:
+		return readOnlySQLiteSignatures(filePath)
 	default:
 		return nil, serrors.New(serrors.CodeInvalidConfig, fmt.Sprintf("unsupported store format %q", resolved))
 	}
