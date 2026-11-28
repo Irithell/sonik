@@ -104,10 +104,10 @@ On `stdin` EOF, the worker drains every already-read request without applying `-
 
 | `op` | Required Fields | Optional Fields |
 | :--- | :--- | :--- |
-| `analyze` | `file_path` or `audio_base64` | `id`, `top_k` |
-| `register` | `label` and one of `file_path` or `audio_base64` | `id`, `id_pattern`, `pitch_shifts` (`[]float64`) |
-| `list` | — | `id` |
-| `remove` | `signature_id` or `label` | `id` |
+| `analyze` | `file_path` or `audio_base64` | `id`, `top_k`, `stores` (`[]string`) |
+| `register` | `label` and one of `file_path` or `audio_base64` | `id`, `store`, `id_pattern`, `pitch_shifts` (`[]float64`) |
+| `list` | — | `id`, `stores` (`[]string`) |
+| `remove` | `signature_id` or `label` | `id`, `store` |
 | `version` | — | `id` |
 | `ping` | — | `id` |
 

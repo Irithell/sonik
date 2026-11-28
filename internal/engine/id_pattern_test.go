@@ -143,7 +143,7 @@ func TestRegister_ClockOnceAndConflictsAndRandomRetry(t *testing.T) {
 
 	t.Run("same clock instant across variants", func(t *testing.T) {
 		cfg := config.Default()
-		cfg.StorePath = filepath.Join(t.TempDir(), "clock.json")
+		cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "clock.json"))
 		a, err := NewWithExtractor(cfg, &fakeExtractor{
 			fpBytes: []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
 		}, nil)
@@ -181,7 +181,7 @@ func TestRegister_ClockOnceAndConflictsAndRandomRetry(t *testing.T) {
 
 	t.Run("in-call duplicate writes nothing and suggests variant", func(t *testing.T) {
 		cfg := config.Default()
-		cfg.StorePath = filepath.Join(t.TempDir(), "incall-dup.json")
+		cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "incall-dup.json"))
 		a, err := NewWithExtractor(cfg, &fakeExtractor{
 			fpBytes: []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
 		}, nil)
@@ -210,7 +210,7 @@ func TestRegister_ClockOnceAndConflictsAndRandomRetry(t *testing.T) {
 
 	t.Run("store conflict writes nothing", func(t *testing.T) {
 		cfg := config.Default()
-		cfg.StorePath = filepath.Join(t.TempDir(), "store-dup.json")
+		cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "store-dup.json"))
 		a, err := NewWithExtractor(cfg, &fakeExtractor{
 			fpBytes: []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
 		}, nil)
@@ -239,7 +239,7 @@ func TestRegister_ClockOnceAndConflictsAndRandomRetry(t *testing.T) {
 
 	t.Run("random retry succeeds after two collisions", func(t *testing.T) {
 		cfg := config.Default()
-		cfg.StorePath = filepath.Join(t.TempDir(), "retry.json")
+		cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "retry.json"))
 		a, err := NewWithExtractor(cfg, &fakeExtractor{
 			fpBytes: []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
 		}, nil)
@@ -311,7 +311,7 @@ func TestRegister_MultiprocessIDConflict(t *testing.T) {
 	}
 
 	cfg := config.Default()
-	cfg.StorePath = storePath
+	cfg.Stores = config.SingleStore(storePath)
 	a, err := NewWithExtractor(cfg, &fakeExtractor{}, nil)
 	if err != nil {
 		t.Fatalf("NewWithExtractor failed: %v", err)
@@ -333,7 +333,7 @@ func TestEngineHelperProcess(t *testing.T) {
 		return
 	}
 	cfg := config.Default()
-	cfg.StorePath = os.Getenv("SONIK_HELPER_STORE")
+	cfg.Stores = config.SingleStore(os.Getenv("SONIK_HELPER_STORE"))
 	a, err := NewWithExtractor(cfg, &fakeExtractor{
 		fpBytes: []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
 	}, nil)
@@ -395,7 +395,7 @@ func TestSanitizeVariantAndFilename_TableAndInjectivity(t *testing.T) {
 
 func TestRegister_IDPatternVariantSignedPitch(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "signed-pitch.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "signed-pitch.json"))
 	a, err := NewWithExtractor(cfg, &fakeExtractor{
 		fpBytes: []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
 	}, nil)

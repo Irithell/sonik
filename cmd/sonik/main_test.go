@@ -51,7 +51,7 @@ func (w *workerFakeExtractor) ExtractPitchShiftedFromBytes(_ context.Context, _ 
 
 func TestWorkerLoop_ProtocolAndConcurrency(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "worker.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "worker.json"))
 
 	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
 	if err != nil {
@@ -122,7 +122,7 @@ func TestVersionPayload_Defaults(t *testing.T) {
 
 func TestWorkerLoop_VersionAndPing(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "worker-meta.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "worker-meta.json"))
 
 	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
 	if err != nil {
@@ -184,10 +184,10 @@ func TestBindCommonFlags_FlagsOverrideEnv(t *testing.T) {
 			name:   "store",
 			envKey: "SONIK_STORE_PATH",
 			envVal: "/env/store.json",
-			args:   []string{"--store", "/flag/store.json"},
+			args:   []string{"--store", "a=/flag/store1.json", "--store", "b=/flag/store2.db"},
 			check: func(t *testing.T, c config.Config) {
-				if c.StorePath != "/flag/store.json" {
-					t.Fatalf("expected /flag/store.json, got %s", c.StorePath)
+				if len(c.Stores) != 2 || c.Stores[0].Name != "a" || c.Stores[0].Path != "/flag/store1.json" || c.Stores[1].Name != "b" || c.Stores[1].Path != "/flag/store2.db" {
+					t.Fatalf("expected repeatable --store flags to override SONIK_STORE_PATH without mixing, got %+v", c.Stores)
 				}
 			},
 		},
@@ -421,7 +421,7 @@ func (w *releaseOnIDWriter) Write(p []byte) (int, error) {
 func TestWorkerLoop_OutOfOrderResponsesMatchedByID(t *testing.T) {
 	cfg := config.Default()
 	cfg.MaxConcurrency = 2
-	cfg.StorePath = filepath.Join(t.TempDir(), "ooo.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "ooo.json"))
 
 	releaseReq1 := make(chan struct{})
 	fake := &blockingFakeExtractor{
@@ -471,7 +471,7 @@ func TestWorkerLoop_OutOfOrderResponsesMatchedByID(t *testing.T) {
 
 func TestWorkerLoop_LargeBase64AndLineLimit(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "largeline.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "largeline.json"))
 
 	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
 	if err != nil {
@@ -568,7 +568,7 @@ func (c *controllableExtractor) ExtractPitchShiftedFromBytes(_ context.Context, 
 
 func TestWorkerLoop_EOFDrainsInFlightAndQueued(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "eof.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "eof.json"))
 
 	started := make(chan string, 2)
 	release := make(chan struct{})
@@ -614,7 +614,7 @@ func TestWorkerLoop_EOFDrainsInFlightAndQueued(t *testing.T) {
 
 func TestWorkerLoop_StopReadingCancelsQueuedFinishesInFlight(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "signal.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "signal.json"))
 
 	started := make(chan string, 4)
 	release := make(chan struct{})
@@ -702,7 +702,7 @@ func TestWorkerLoop_StopReadingCancelsQueuedFinishesInFlight(t *testing.T) {
 
 func TestWorkerLoop_ShutdownTimeoutCancelsInFlight(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "timeout.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "timeout.json"))
 
 	started := make(chan string, 1)
 	analyzer, err := engine.NewWithExtractor(cfg, &controllableExtractor{started: started, forever: true}, nil)
@@ -872,7 +872,7 @@ func (s *streaming100MBThenPingReader) Read(p []byte) (int, error) {
 
 func TestWorkerLoop_Oversized100MBLineDoesNotAllocate(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "stream100mb.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "stream100mb.json"))
 	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
 	if err != nil {
 		t.Fatalf("NewWithExtractor failed: %v", err)
@@ -920,7 +920,7 @@ func TestWorkerLoop_Oversized100MBLineDoesNotAllocate(t *testing.T) {
 
 func TestRegisterCLI_StdinSingleAndMultipleVariants(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "cli-stdin.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "cli-stdin.json"))
 	cfg.MaxInputBytes = 1024
 
 	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
@@ -966,7 +966,7 @@ func TestRegisterCLI_StdinSingleAndMultipleVariants(t *testing.T) {
 
 func TestWorkerLoop_RegisterAudioBase64(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "worker-reg-b64.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "worker-reg-b64.json"))
 	cfg.MaxInputBytes = 128
 
 	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
@@ -1033,7 +1033,7 @@ func TestWorkerLoop_RegisterAudioBase64(t *testing.T) {
 
 func TestWriteJSON_CompactVsPrettyEqualForAllCommandsAndError(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "pretty.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "pretty.json"))
 	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
 	if err != nil {
 		t.Fatalf("NewWithExtractor failed: %v", err)
@@ -1105,7 +1105,7 @@ func TestWriteJSON_CompactVsPrettyEqualForAllCommandsAndError(t *testing.T) {
 
 func TestWorkerLoop_IgnoresPrettyFlag(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "worker-pretty.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "worker-pretty.json"))
 
 	fs := flag.NewFlagSet("worker", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -1158,7 +1158,7 @@ func (w *lineNotifyWriter) Write(p []byte) (int, error) {
 
 func TestWorkerLoop_SignalAfterNormalErrorExitsZero(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "normal-err-sig.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "normal-err-sig.json"))
 	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
 	if err != nil {
 		t.Fatalf("NewWithExtractor failed: %v", err)
@@ -1198,7 +1198,7 @@ func TestWorkerLoop_SignalAfterNormalErrorExitsZero(t *testing.T) {
 
 func TestRemoveCLI_AndWorkerRemoveByLabel(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "remove-label.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "remove-label.json"))
 	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
 	if err != nil {
 		t.Fatalf("NewWithExtractor failed: %v", err)
@@ -1281,7 +1281,7 @@ func TestRemoveCLI_AndWorkerRemoveByLabel(t *testing.T) {
 
 func TestRegisterCLI_AndWorkerWarningsOmittedWhenEmpty(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "cli-worker-warn.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "cli-worker-warn.json"))
 	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
 	if err != nil {
 		t.Fatalf("NewWithExtractor failed: %v", err)
@@ -1328,7 +1328,7 @@ func TestRegisterCLI_AndWorkerWarningsOmittedWhenEmpty(t *testing.T) {
 
 func TestWorkerLoop_RegisterIDPattern(t *testing.T) {
 	cfg := config.Default()
-	cfg.StorePath = filepath.Join(t.TempDir(), "worker-idpattern.json")
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "worker-idpattern.json"))
 	cfg.IDPattern = "startup-{label}-{variant}"
 	cfg.DupThreshold = 0
 
@@ -1394,7 +1394,7 @@ func TestExportAndImportCLI(t *testing.T) {
 	dstPath := filepath.Join(dir, "dst.json")
 
 	srcCfg := config.Default()
-	srcCfg.StorePath = srcPath
+	srcCfg.Stores = config.SingleStore(srcPath)
 	srcCfg.DupThreshold = 0
 	srcAnalyzer, err := engine.NewWithExtractor(srcCfg, &workerFakeExtractor{}, nil)
 	if err != nil {
@@ -1436,7 +1436,7 @@ func TestExportAndImportCLI(t *testing.T) {
 
 	// Import into dstPath with one pre-existing conflicting ID.
 	dstCfg := config.Default()
-	dstCfg.StorePath = dstPath
+	dstCfg.Stores = config.SingleStore(dstPath)
 	dstCfg.DupThreshold = 0
 	dstAnalyzer, err := engine.NewWithExtractor(dstCfg, &workerFakeExtractor{}, nil)
 	if err != nil {
@@ -1472,5 +1472,71 @@ func TestExportAndImportCLI(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"imported":2,"skipped":1`) {
 		t.Fatalf("expected imported:2,skipped:1, got %s", out.String())
+	}
+}
+
+func TestWorkerLoop_MultiStoreRoutingAndSubset(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Default()
+	cfg.Stores = []config.StoreSpec{
+		{Name: "alpha", Path: filepath.Join(dir, "alpha.json")},
+		{Name: "beta", Path: filepath.Join(dir, "beta.db")},
+	}
+	cfg.DupThreshold = 0
+
+	analyzer, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+	defer analyzer.Close()
+
+	b64 := base64.StdEncoding.EncodeToString([]byte("audio"))
+	input := strings.Join([]string{
+		fmt.Sprintf(`{"id":"r1","op":"register","store":"alpha","audio_base64":%q,"label":"in-alpha","id_pattern":"a1"}`, b64),
+		fmt.Sprintf(`{"id":"r2","op":"register","store":"beta","audio_base64":%q,"label":"in-beta","id_pattern":"b1"}`, b64),
+		fmt.Sprintf(`{"id":"r-nostore","op":"register","audio_base64":%q,"label":"fail"}`, b64),
+		`{"id":"l-beta","op":"list","stores":["beta"]}`,
+		`{"id":"l-unknown","op":"list","stores":["nope"]}`,
+		`{"id":"a-alpha","op":"analyze","file_path":"q.ogg","stores":["alpha"]}`,
+		`{"id":"a-unknown","op":"analyze","file_path":"q.ogg","stores":["nope"]}`,
+		`{"id":"rm-nostore","op":"remove","signature_id":"a1"}`,
+		`{"id":"rm-alpha","op":"remove","store":"alpha","signature_id":"a1"}`,
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	code, err := runWorkerLoop(context.Background(), nil, nil, strings.NewReader(input), &out, analyzer, workerLoopOptions{
+		maxConcurrency:  1, // serial to guarantee r1/r2 finish before list/analyze/remove
+		maxInputBytes:   cfg.MaxInputBytes,
+		shutdownTimeout: cfg.ShutdownTimeout,
+	})
+	if err != nil || code != 0 {
+		t.Fatalf("runWorkerLoop failed: code=%d err=%v", code, err)
+	}
+
+	byID := make(map[string]workerResponse)
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var r workerResponse
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatalf("invalid JSON %q: %v", line, err)
+		}
+		byID[r.ID] = r
+	}
+
+	if !byID["r1"].OK || !byID["r2"].OK || !byID["rm-alpha"].OK {
+		t.Fatalf("expected r1, r2, rm-alpha to succeed: r1=%+v r2=%+v rm=%+v", byID["r1"], byID["r2"], byID["rm-alpha"])
+	}
+	for _, badID := range []string{"r-nostore", "l-unknown", "a-unknown", "rm-nostore"} {
+		if byID[badID].OK || byID[badID].Error == nil || byID[badID].Error.Code != serrors.CodeInvalidRequest {
+			t.Fatalf("expected ERR_INVALID_REQUEST for %s, got %+v", badID, byID[badID])
+		}
+	}
+
+	rawListBeta, _ := json.Marshal(byID["l-beta"].Data)
+	if !strings.Contains(string(rawListBeta), `"store":"beta"`) || strings.Contains(string(rawListBeta), `"store":"alpha"`) {
+		t.Fatalf("expected list stores:[beta] to return only beta entries, got %s", rawListBeta)
+	}
+	rawAnalyzeAlpha, _ := json.Marshal(byID["a-alpha"].Data)
+	if !strings.Contains(string(rawAnalyzeAlpha), `"store":"alpha"`) || strings.Contains(string(rawAnalyzeAlpha), `"in-beta"`) {
+		t.Fatalf("expected analyze stores:[alpha] to match only alpha, got %s", rawAnalyzeAlpha)
 	}
 }

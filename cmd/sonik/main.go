@@ -56,6 +56,8 @@ type cliErrorEntry struct {
 type workerRequest struct {
 	ID          string    `json:"id,omitempty"`
 	Op          string    `json:"op"`
+	Store       string    `json:"store,omitempty"`
+	Stores      []string  `json:"stores,omitempty"`
 	FilePath    string    `json:"file_path,omitempty"`
 	AudioBase64 string    `json:"audio_base64,omitempty"`
 	Label       string    `json:"label,omitempty"`
@@ -161,7 +163,7 @@ COMMANDS:
     help                                     Print this help message
 
 COMMON FLAGS:
-    --store <path>          Signature store JSON path (default: sonik-signatures.json)
+    --store <[alias=]path>  Signature store path (repeatable for analyze/list; default: sonik-signatures.json)
     --store-format <fmt>    Store format: auto, json, jsonl, sqlite (default: auto)
     --ffmpeg <path>         Path to ffmpeg binary (default: ffmpeg)
     --fpcalc <path>         Path to fpcalc binary (default: fpcalc)
@@ -201,8 +203,37 @@ func (m *msDurationValue) Set(val string) error {
 	return nil
 }
 
+type storeListValue struct {
+	specs *[]config.StoreSpec
+	seen  bool
+}
+
+func (s *storeListValue) String() string {
+	if s.specs == nil {
+		return ""
+	}
+	parts := make([]string, len(*s.specs))
+	for i, sp := range *s.specs {
+		parts[i] = sp.Path
+	}
+	return strings.Join(parts, string(os.PathListSeparator))
+}
+
+func (s *storeListValue) Set(val string) error {
+	spec, err := config.ParseStoreSpec(val)
+	if err != nil {
+		return err
+	}
+	if !s.seen {
+		*s.specs = nil
+		s.seen = true
+	}
+	*s.specs = append(*s.specs, spec)
+	return nil
+}
+
 func bindCommonFlags(fs *flag.FlagSet, cfg *config.Config) {
-	fs.StringVar(&cfg.StorePath, "store", cfg.StorePath, "path to signature store JSON file")
+	fs.Var(&storeListValue{specs: &cfg.Stores}, "store", "path to signature store (alias=path, repeatable)")
 	fs.StringVar(&cfg.StoreFormat, "store-format", cfg.StoreFormat, "store format (auto, json, jsonl, sqlite)")
 	fs.StringVar(&cfg.FFmpegPath, "ffmpeg", cfg.FFmpegPath, "path to ffmpeg binary")
 	fs.StringVar(&cfg.FpcalcPath, "fpcalc", cfg.FpcalcPath, "path to fpcalc binary")
@@ -247,18 +278,26 @@ func runDoctor(cfg *config.Config, args []string) error {
 	ffmpegPath, ffmpegErr := exec.LookPath(cfg.FFmpegPath)
 	fpcalcPath, fpcalcErr := exec.LookPath(cfg.FpcalcPath)
 
-	storeDir := filepath.Dir(cfg.StorePath)
 	storeWritable := true
-	if err := os.MkdirAll(storeDir, 0o755); err != nil {
-		storeWritable = false
-	} else if tmp, err := os.CreateTemp(storeDir, ".sonik-doctor-*"); err != nil {
-		storeWritable = false
-	} else {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
+	storePaths := make([]string, len(cfg.Stores))
+	for i, sp := range cfg.Stores {
+		storePaths[i] = sp.Path
+		storeDir := filepath.Dir(sp.Path)
+		if err := os.MkdirAll(storeDir, 0o755); err != nil {
+			storeWritable = false
+		} else if tmp, err := os.CreateTemp(storeDir, ".sonik-doctor-*"); err != nil {
+			storeWritable = false
+		} else {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
 	}
 
 	ok := ffmpegErr == nil && fpcalcErr == nil && storeWritable
+	primaryStore := ""
+	if len(storePaths) > 0 {
+		primaryStore = storePaths[0]
+	}
 	data := map[string]any{
 		"version":        version,
 		"os":             runtime.GOOS,
@@ -267,7 +306,8 @@ func runDoctor(cfg *config.Config, args []string) error {
 		"ffmpeg_path":    ffmpegPath,
 		"fpcalc_found":   fpcalcErr == nil,
 		"fpcalc_path":    fpcalcPath,
-		"store_path":     cfg.StorePath,
+		"store_path":     primaryStore,
+		"store_paths":    storePaths,
 		"store_writable": storeWritable,
 	}
 
@@ -562,8 +602,9 @@ func runList(cfg *config.Config, logger *slog.Logger, args []string) error {
 	if err != nil {
 		return err
 	}
+	defer analyzer.Close()
 
-	items, err := analyzer.ListSignatures()
+	items, err := analyzer.ListEntries(nil)
 	if err != nil {
 		return err
 	}
@@ -1033,10 +1074,10 @@ func handleWorkerRequest(ctx context.Context, analyzer *engine.Analyzer, req wor
 			var raw []byte
 			raw, err = decodeAudioBase64(req.AudioBase64, maxInputBytes)
 			if err == nil {
-				data, err = analyzer.AnalyzeBytes(ctx, raw, req.TopK)
+				data, err = analyzer.AnalyzeBytesStores(ctx, raw, req.TopK, req.Stores)
 			}
 		} else if req.FilePath != "" {
-			data, err = analyzer.AnalyzeFile(ctx, req.FilePath, req.TopK)
+			data, err = analyzer.AnalyzeFileStores(ctx, req.FilePath, req.TopK, req.Stores)
 		} else {
 			err = serrors.New(serrors.CodeInvalidInput, "analyze requires file_path or audio_base64")
 		}
@@ -1049,7 +1090,7 @@ func handleWorkerRequest(ctx context.Context, analyzer *engine.Analyzer, req wor
 			var raw []byte
 			raw, err = decodeAudioBase64(req.AudioBase64, maxInputBytes)
 			if err == nil {
-				data, warnings, err = analyzer.RegisterWithWarnings(ctx, engine.AudioSource{
+				data, warnings, err = analyzer.RegisterForStore(ctx, req.Store, engine.AudioSource{
 					Data:       raw,
 					SourceName: "buffer",
 				}, req.Label, engine.RegisterOptions{
@@ -1058,26 +1099,26 @@ func handleWorkerRequest(ctx context.Context, analyzer *engine.Analyzer, req wor
 				})
 			}
 		} else {
-			data, warnings, err = analyzer.RegisterFileWithWarnings(ctx, req.FilePath, req.Label, engine.RegisterOptions{
+			data, warnings, err = analyzer.RegisterFileForStore(ctx, req.Store, req.FilePath, req.Label, engine.RegisterOptions{
 				PitchShiftsSemitones: req.PitchShifts,
 				IDPattern:            req.IDPattern,
 			})
 		}
 	case "list":
-		data, err = analyzer.ListSignatures()
+		data, err = analyzer.ListEntries(req.Stores)
 	case "remove":
 		hasID := req.SignatureID != ""
 		hasLabel := req.Label != ""
 		if hasID == hasLabel {
 			err = serrors.New(serrors.CodeInvalidRequest, "remove requires exactly one of signature_id or label")
 		} else if hasID {
-			err = analyzer.RemoveSignature(req.SignatureID)
+			err = analyzer.RemoveSignatureFromStore(req.Store, req.SignatureID)
 			if err == nil {
 				data = map[string]string{"removed_id": req.SignatureID}
 			}
 		} else {
 			var removed []string
-			removed, err = analyzer.RemoveByLabel(req.Label)
+			removed, err = analyzer.RemoveByLabelFromStore(req.Store, req.Label)
 			if err == nil {
 				data = map[string]any{"removed": removed}
 			}

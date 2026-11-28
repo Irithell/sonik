@@ -171,8 +171,8 @@ Setting `--max-seconds`, `--max-bytes`, `--timeout-ms`, or `--lock-timeout-ms` t
 
 | Flag | Environment Variable | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--store` | `SONIK_STORE_PATH` | `sonik-signatures.json` | Path to the signature store file |
-| `--store-format` | `SONIK_STORE_FORMAT` | `auto` | Store backend format: `auto` (by extension), `json`, `jsonl`, or `sqlite` |
+| `--store` | `SONIK_STORE_PATH` | `sonik-signatures.json` | Store path (`[alias=]path`); repeatable on CLI or separated by `os.PathListSeparator` in env (`analyze`/`list` accept multiple stores) |
+| `--store-format` | `SONIK_STORE_FORMAT` | `auto` | Store backend format: `auto` (by extension), `json`, `jsonl`, or `sqlite` (must be `auto` with multiple stores) |
 | `--ffmpeg` | `SONIK_FFMPEG_PATH` | `ffmpeg` | Path to the `ffmpeg` binary used to decode audio into 16 kHz mono PCM |
 | `--fpcalc` | `SONIK_FPCALC_PATH` | `fpcalc` | Path to the `fpcalc` binary used to generate Chromaprint sub-fingerprints |
 | `--concurrency` | `SONIK_MAX_CONCURRENCY` | CPU count | Max simultaneous `ffmpeg`/`fpcalc` subprocesses; limits CPU and RAM under burst traffic See [Benchmarks](docs/BENCHMARKS.md) for sizing. |
@@ -232,7 +232,7 @@ cat ./reference.ogg | ./bin/sonik register --store ./signatures.json --label ale
 
 `register` fails with `ERR_FINGERPRINT_TOO_SHORT` when the reference yields fewer frames than `--min-overlap`. See [Error Codes](docs/ERROR_CODES.md).
 
-If the newly registered audio has similarity `>= --dup-threshold` (default `0.85`, `0` disables) against an existing signature in the store, registration still succeeds with `ok: true` and adds a top-level `warnings` array containing `WARN_POSSIBLE_DUPLICATE` (`signature_id`, `label`, `variant`, `similarity`).
+If the newly registered audio has similarity `>= --dup-threshold` (default `0.85`, `0` disables) against an existing signature in the target store (compared only against that store), registration still succeeds with `ok: true` and adds a top-level `warnings` array containing `WARN_POSSIBLE_DUPLICATE` (`signature_id`, `label`, `variant`, `similarity`).
 
 #### Custom ID Patterns (`--id-pattern`)
 
@@ -272,6 +272,7 @@ cat ./input.ogg | ./bin/sonik analyze --store ./signatures.json -
     "fingerprint_frames": 29,
     "has_sufficient_fingerprint": true,
     "top_match": {
+      "store": "./signatures.json",
       "signature_id": "a0d299d50598a3e4cbbd92d02c769631",
       "label": "alert-sample",
       "variant": "original",
@@ -281,6 +282,7 @@ cat ./input.ogg | ./bin/sonik analyze --store ./signatures.json -
     },
     "matches": [
       {
+        "store": "./signatures.json",
         "signature_id": "a0d299d50598a3e4cbbd92d02c769631",
         "label": "alert-sample",
         "variant": "original",
@@ -289,6 +291,7 @@ cat ./input.ogg | ./bin/sonik analyze --store ./signatures.json -
         "overlap_frames": 19
       },
       {
+        "store": "./signatures.json",
         "signature_id": "5d8e0b7a3c1f49a2b6e4d0c8a7f12345",
         "label": "door-knock",
         "variant": "original",
@@ -297,6 +300,7 @@ cat ./input.ogg | ./bin/sonik analyze --store ./signatures.json -
         "overlap_frames": 21
       },
       {
+        "store": "./signatures.json",
         "signature_id": "7f3b1e0c5a9d4e268b2c0d91e4f5a6b7",
         "label": "alert-sample",
         "variant": "pitch:+2",
@@ -305,6 +309,7 @@ cat ./input.ogg | ./bin/sonik analyze --store ./signatures.json -
         "overlap_frames": 17
       },
       {
+        "store": "./signatures.json",
         "signature_id": "c1e9beac9ec5d6d83761413c94791bc5",
         "label": "alert-sample",
         "variant": "pitch:-2",
@@ -434,6 +439,7 @@ Example: the `analyze` response above has `has_sufficient_fingerprint: true`, si
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
+| `store` | `string` | Alias (or raw path) of the store containing the matched signature |
 | `signature_id` | `string` | Unique identifier of the matched signature in the store |
 | `label` | `string` | User-assigned label provided during `register` |
 | `variant` | `string` | Registered variant identifier: `original` or `pitch:<signed semitones>` (e.g., `pitch:+2`, `pitch:-2`) |

@@ -37,13 +37,24 @@ type Timings struct {
 
 // AnalysisResult holds ranked fingerprint matches, [Signals], [audio.Metadata], and [Timings].
 type AnalysisResult struct {
-	FingerprintFrames        int                 `json:"fingerprint_frames"`
-	HasSufficientFingerprint bool                `json:"has_sufficient_fingerprint"`
-	TopMatch                 *fingerprint.Match  `json:"top_match"`
-	Matches                  []fingerprint.Match `json:"matches"`
-	Signals                  Signals             `json:"signals"`
-	Metadata                 audio.Metadata      `json:"metadata"`
-	TimingsMs                Timings             `json:"timings_ms"`
+	FingerprintFrames        int                      `json:"fingerprint_frames"`
+	HasSufficientFingerprint bool                     `json:"has_sufficient_fingerprint"`
+	TopMatch                 *fingerprint.StoreMatch  `json:"top_match"`
+	Matches                  []fingerprint.StoreMatch `json:"matches"`
+	Signals                  Signals                  `json:"signals"`
+	Metadata                 audio.Metadata           `json:"metadata"`
+	TimingsMs                Timings                  `json:"timings_ms"`
+}
+
+// ListEntry pairs a stored [fingerprint.Signature] with its source store name without mutating [fingerprint.Signature].
+type ListEntry struct {
+	Store string `json:"store"`
+	fingerprint.Signature
+}
+
+type namedStore struct {
+	spec  config.StoreSpec
+	store *store.Store
 }
 
 // AudioSource identifies a file path or in-memory audio buffer for registration.
@@ -80,15 +91,16 @@ type RegisterOptions struct {
 
 // Analyzer coordinates audio extraction, signature persistence, and fingerprint ranking.
 type Analyzer struct {
-	cfg        config.Config
-	extractor  audio.FeatureExtractor
-	store      *store.Store
-	logger     *slog.Logger
-	now        func() time.Time
-	randReader io.Reader
+	cfg         config.Config
+	extractor   audio.FeatureExtractor
+	stores      []namedStore
+	storeByName map[string]int
+	logger      *slog.Logger
+	now         func() time.Time
+	randReader  io.Reader
 }
 
-// New validates cfg, loads the signature store, and returns an initialized [Analyzer].
+// New validates cfg, loads every configured signature store, and returns an initialized [Analyzer].
 func New(cfg config.Config, logger *slog.Logger) (*Analyzer, error) {
 	return NewWithExtractor(cfg, audio.NewExtractor(cfg), logger)
 }
@@ -106,22 +118,37 @@ func NewWithExtractor(cfg config.Config, extractor audio.FeatureExtractor, logge
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 
-	s, err := store.NewWithOptionsAndFormat(cfg.StorePath, store.Format(cfg.StoreFormat), cfg.LockTimeout)
-	if err != nil {
-		return nil, err
+	stores := make([]namedStore, 0, len(cfg.Stores))
+	byName := make(map[string]int, len(cfg.Stores))
+	closeAll := func() {
+		for _, ns := range stores {
+			_ = ns.store.Close()
+		}
 	}
-	if err := s.Load(); err != nil {
-		_ = s.Close()
-		return nil, err
+
+	for _, spec := range cfg.Stores {
+		s, err := store.NewWithOptionsAndFormat(spec.Path, store.Format(cfg.StoreFormat), cfg.LockTimeout)
+		if err != nil {
+			closeAll()
+			return nil, err
+		}
+		if err := s.Load(); err != nil {
+			_ = s.Close()
+			closeAll()
+			return nil, err
+		}
+		byName[spec.Name] = len(stores)
+		stores = append(stores, namedStore{spec: spec, store: s})
 	}
 
 	return &Analyzer{
-		cfg:        cfg,
-		extractor:  extractor,
-		store:      s,
-		logger:     logger,
-		now:        time.Now,
-		randReader: rand.Reader,
+		cfg:         cfg,
+		extractor:   extractor,
+		stores:      stores,
+		storeByName: byName,
+		logger:      logger,
+		now:         time.Now,
+		randReader:  rand.Reader,
 	}, nil
 }
 
@@ -163,6 +190,39 @@ func (a *Analyzer) RegisterFileWithWarnings(
 	}, label, opts)
 }
 
+// RegisterFileForStore extracts fingerprints from filePath into the named worker target store.
+func (a *Analyzer) RegisterFileForStore(
+	ctx context.Context,
+	storeName string,
+	filePath string,
+	label string,
+	opts RegisterOptions,
+) ([]fingerprint.Signature, []Warning, error) {
+	target, err := a.resolveWriteStoreWorker(storeName)
+	if err != nil {
+		return nil, nil, err
+	}
+	return a.registerInto(ctx, target, AudioSource{
+		FilePath:   filePath,
+		SourceName: SourceNameFromPath(filePath),
+	}, label, opts)
+}
+
+// RegisterForStore extracts fingerprints from src into the named worker target store.
+func (a *Analyzer) RegisterForStore(
+	ctx context.Context,
+	storeName string,
+	src AudioSource,
+	label string,
+	opts RegisterOptions,
+) ([]fingerprint.Signature, []Warning, error) {
+	target, err := a.resolveWriteStoreWorker(storeName)
+	if err != nil {
+		return nil, nil, err
+	}
+	return a.registerInto(ctx, target, src, label, opts)
+}
+
 // Register extracts fingerprints from src and stores each variant under label.
 func (a *Analyzer) Register(
 	ctx context.Context,
@@ -177,6 +237,20 @@ func (a *Analyzer) Register(
 // RegisterWithWarnings extracts fingerprints from src, stores each variant, and returns any duplicate warnings.
 func (a *Analyzer) RegisterWithWarnings(
 	ctx context.Context,
+	src AudioSource,
+	label string,
+	opts RegisterOptions,
+) ([]fingerprint.Signature, []Warning, error) {
+	target, err := a.requireSingleStore()
+	if err != nil {
+		return nil, nil, err
+	}
+	return a.registerInto(ctx, target, src, label, opts)
+}
+
+func (a *Analyzer) registerInto(
+	ctx context.Context,
+	target namedStore,
 	src AudioSource,
 	label string,
 	opts RegisterOptions,
@@ -273,20 +347,20 @@ func (a *Analyzer) RegisterWithWarnings(
 		})
 	}
 
-	warnings, err := a.detectDuplicateWarnings(created)
+	warnings, err := a.detectDuplicateWarnings(target, created)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	if err := a.assignIDsAndPersist(tmpl, src.SourceName, regTime, created); err != nil {
+	if err := a.assignIDsAndPersist(target, tmpl, src.SourceName, regTime, created); err != nil {
 		return nil, nil, err
 	}
 
-	a.logger.Info("signature registered", "label", label, "source", src.SourceName, "variants_created", len(created))
+	a.logger.Info("signature registered", "label", label, "store", target.spec.Name, "source", src.SourceName, "variants_created", len(created))
 	return created, warnings, nil
 }
 
-func (a *Analyzer) detectDuplicateWarnings(pending []fingerprint.Signature) ([]Warning, error) {
+func (a *Analyzer) detectDuplicateWarnings(target namedStore, pending []fingerprint.Signature) ([]Warning, error) {
 	if a.cfg.DupThreshold <= 0 || len(pending) == 0 {
 		return nil, nil
 	}
@@ -299,7 +373,7 @@ func (a *Analyzer) detectDuplicateWarnings(pending []fingerprint.Signature) ([]W
 		}
 	}
 
-	existing, err := a.store.List()
+	existing, err := target.store.List()
 	if err != nil {
 		return nil, err
 	}
@@ -323,6 +397,7 @@ func (a *Analyzer) detectDuplicateWarnings(pending []fingerprint.Signature) ([]W
 }
 
 func (a *Analyzer) assignIDsAndPersist(
+	target namedStore,
 	tmpl idTemplate,
 	sourceName string,
 	regTime time.Time,
@@ -370,7 +445,7 @@ func (a *Analyzer) assignIDsAndPersist(
 			continue
 		}
 
-		err := a.store.AddBatch(sigs)
+		err := target.store.AddBatch(sigs)
 		if err == nil {
 			return nil
 		}
@@ -383,48 +458,169 @@ func (a *Analyzer) assignIDsAndPersist(
 	return serrors.New(serrors.CodeIDConflict, "signature ID conflict persisted after 10 random retries")
 }
 
-// AnalyzeFile extracts features from filePath and ranks up to topK matching signatures.
+// AnalyzeFile extracts features from filePath and ranks up to topK matching signatures across all stores.
 func (a *Analyzer) AnalyzeFile(ctx context.Context, filePath string, topK int) (AnalysisResult, error) {
+	return a.AnalyzeFileStores(ctx, filePath, topK, nil)
+}
+
+// AnalyzeFileStores extracts features from filePath and ranks matches across the selected stores.
+func (a *Analyzer) AnalyzeFileStores(ctx context.Context, filePath string, topK int, storeNames []string) (AnalysisResult, error) {
 	totalStart := time.Now()
+	selected, err := a.resolveReadStores(storeNames)
+	if err != nil {
+		return AnalysisResult{}, err
+	}
 	features, err := a.extractor.ExtractFromFile(ctx, filePath)
 	if err != nil {
 		return AnalysisResult{}, err
 	}
-	return a.scoreFeatures(features, topK, totalStart)
+	return a.scoreFeatures(features, topK, selected, totalStart)
 }
 
-// AnalyzeBytes extracts features from data and ranks up to topK matching signatures.
+// AnalyzeBytes extracts features from data and ranks up to topK matching signatures across all stores.
 func (a *Analyzer) AnalyzeBytes(ctx context.Context, data []byte, topK int) (AnalysisResult, error) {
+	return a.AnalyzeBytesStores(ctx, data, topK, nil)
+}
+
+// AnalyzeBytesStores extracts features from data and ranks matches across the selected stores.
+func (a *Analyzer) AnalyzeBytesStores(ctx context.Context, data []byte, topK int, storeNames []string) (AnalysisResult, error) {
 	totalStart := time.Now()
+	selected, err := a.resolveReadStores(storeNames)
+	if err != nil {
+		return AnalysisResult{}, err
+	}
 	features, err := a.extractor.ExtractFromBytes(ctx, data)
 	if err != nil {
 		return AnalysisResult{}, err
 	}
-	return a.scoreFeatures(features, topK, totalStart)
+	return a.scoreFeatures(features, topK, selected, totalStart)
 }
 
-// ListSignatures returns all signatures from the store.
+// ListSignatures returns all signatures from the single configured store.
 func (a *Analyzer) ListSignatures() ([]fingerprint.Signature, error) {
-	return a.store.List()
+	target, err := a.requireSingleStore()
+	if err != nil {
+		return nil, err
+	}
+	return target.store.List()
 }
 
-// Close releases underlying store resources (such as SQLite connections).
+// ListEntries returns signatures across the selected stores (or all stores when storeNames is empty).
+func (a *Analyzer) ListEntries(storeNames []string) ([]ListEntry, error) {
+	selected, err := a.resolveReadStores(storeNames)
+	if err != nil {
+		return nil, err
+	}
+	entries := []ListEntry{}
+	for _, ns := range selected {
+		sigs, err := ns.store.List()
+		if err != nil {
+			return nil, err
+		}
+		for _, sig := range sigs {
+			entries = append(entries, ListEntry{
+				Store:     ns.spec.Name,
+				Signature: sig,
+			})
+		}
+	}
+	return entries, nil
+}
+
+// Close releases underlying resources for all loaded stores.
 func (a *Analyzer) Close() error {
-	return a.store.Close()
+	var firstErr error
+	for _, ns := range a.stores {
+		if err := ns.store.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
-// RemoveSignature deletes the signature with the given id.
+// RemoveSignature deletes the signature with the given id from the single configured store.
 func (a *Analyzer) RemoveSignature(id string) error {
-	return a.store.Remove(id)
+	target, err := a.requireSingleStore()
+	if err != nil {
+		return err
+	}
+	return target.store.Remove(id)
 }
 
-// RemoveByLabel deletes all signatures matching label and returns their removed IDs.
+// RemoveSignatureFromStore deletes id from the named worker target store.
+func (a *Analyzer) RemoveSignatureFromStore(storeName, id string) error {
+	target, err := a.resolveWriteStoreWorker(storeName)
+	if err != nil {
+		return err
+	}
+	return target.store.Remove(id)
+}
+
+// RemoveByLabel deletes all signatures matching label from the single configured store.
 func (a *Analyzer) RemoveByLabel(label string) ([]string, error) {
-	return a.store.RemoveByLabel(label)
+	target, err := a.requireSingleStore()
+	if err != nil {
+		return nil, err
+	}
+	return target.store.RemoveByLabel(label)
+}
+
+// RemoveByLabelFromStore deletes all signatures matching label from the named worker target store.
+func (a *Analyzer) RemoveByLabelFromStore(storeName, label string) ([]string, error) {
+	target, err := a.resolveWriteStoreWorker(storeName)
+	if err != nil {
+		return nil, err
+	}
+	return target.store.RemoveByLabel(label)
+}
+
+func (a *Analyzer) requireSingleStore() (namedStore, error) {
+	if len(a.stores) != 1 {
+		return namedStore{}, serrors.New(serrors.CodeInvalidConfig, fmt.Sprintf("operation requires exactly 1 --store, got %d", len(a.stores)))
+	}
+	return a.stores[0], nil
+}
+
+func (a *Analyzer) resolveWriteStoreWorker(name string) (namedStore, error) {
+	if name == "" {
+		if len(a.stores) != 1 {
+			return namedStore{}, serrors.New(serrors.CodeInvalidRequest, "worker operation requires 'store' when multiple stores are loaded")
+		}
+		return a.stores[0], nil
+	}
+	idx, ok := a.storeByName[name]
+	if !ok {
+		return namedStore{}, serrors.New(serrors.CodeInvalidRequest, fmt.Sprintf("unknown store %q", name))
+	}
+	return a.stores[idx], nil
+}
+
+func (a *Analyzer) resolveReadStores(names []string) ([]namedStore, error) {
+	if len(names) == 0 {
+		return a.stores, nil
+	}
+	selected := make([]namedStore, 0, len(names))
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		idx, ok := a.storeByName[name]
+		if !ok {
+			return nil, serrors.New(serrors.CodeInvalidRequest, fmt.Sprintf("unknown store %q", name))
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		selected = append(selected, a.stores[idx])
+	}
+	return selected, nil
 }
 
 // Export writes all signatures from the store into outPath atomically using outFormat.
 func (a *Analyzer) Export(outPath string, outFormat store.Format, overwrite bool) (int, error) {
+	target, err := a.requireSingleStore()
+	if err != nil {
+		return 0, err
+	}
 	if strings.TrimSpace(outPath) == "" {
 		return 0, serrors.New(serrors.CodeInvalidInput, "export requires --out path")
 	}
@@ -432,7 +628,7 @@ func (a *Analyzer) Export(outPath string, outFormat store.Format, overwrite bool
 		return 0, err
 	}
 
-	absSrc, errSrc := filepath.Abs(a.cfg.StorePath)
+	absSrc, errSrc := filepath.Abs(target.spec.Path)
 	absDst, errDst := filepath.Abs(outPath)
 	if errSrc == nil && errDst == nil && filepath.Clean(absSrc) == filepath.Clean(absDst) {
 		return 0, serrors.New(serrors.CodeInvalidInput, "--out must not be the same path as --store")
@@ -446,7 +642,7 @@ func (a *Analyzer) Export(outPath string, outFormat store.Format, overwrite bool
 		}
 	}
 
-	sigs, err := a.store.List()
+	sigs, err := target.store.List()
 	if err != nil {
 		return 0, err
 	}
@@ -534,6 +730,10 @@ func (a *Analyzer) Export(outPath string, outFormat store.Format, overwrite bool
 
 // Import reads signatures from inPath using inFormat and inserts them into the analyzer store.
 func (a *Analyzer) Import(inPath string, inFormat store.Format, onConflict string) (imported int, skipped int, err error) {
+	target, err := a.requireSingleStore()
+	if err != nil {
+		return 0, 0, err
+	}
 	if strings.TrimSpace(inPath) == "" {
 		return 0, 0, serrors.New(serrors.CodeInvalidInput, "import requires --in path")
 	}
@@ -576,34 +776,43 @@ func (a *Analyzer) Import(inPath string, inFormat store.Format, onConflict strin
 	}
 
 	if onConflict == "skip" {
-		return a.store.AddSkipExisting(sigs)
+		return target.store.AddSkipExisting(sigs)
 	}
-	if err := a.store.AddBatch(sigs); err != nil {
+	if err := target.store.AddBatch(sigs); err != nil {
 		return 0, 0, err
 	}
 	return len(sigs), 0, nil
 }
 
-func (a *Analyzer) scoreFeatures(features audio.Features, topK int, totalStart time.Time) (AnalysisResult, error) {
+func (a *Analyzer) scoreFeatures(features audio.Features, topK int, selected []namedStore, totalStart time.Time) (AnalysisResult, error) {
 	if topK < 1 {
 		topK = a.cfg.TopK
 	}
 
-	signatures, err := a.store.List()
-	if err != nil {
-		return AnalysisResult{}, err
+	var allEntries []fingerprint.StoreSignature
+	for _, ns := range selected {
+		sigs, err := ns.store.List()
+		if err != nil {
+			return AnalysisResult{}, err
+		}
+		for _, sig := range sigs {
+			allEntries = append(allEntries, fingerprint.StoreSignature{
+				Store:     ns.spec.Name,
+				Signature: sig,
+			})
+		}
 	}
 
 	fpFrames := len(features.Fingerprint)
 	sufficient := fpFrames >= a.cfg.MinOverlapFrames
 
 	matchStart := time.Now()
-	matches := []fingerprint.Match{}
+	matches := []fingerprint.StoreMatch{}
 	distinctMargin := 0.0
 	if sufficient {
-		matches, distinctMargin = fingerprint.RankMatches(
+		matches, distinctMargin = fingerprint.RankStoreSignatures(
 			features.Fingerprint,
-			signatures,
+			allEntries,
 			a.cfg.MinOverlapFrames,
 			topK,
 		)
@@ -611,7 +820,7 @@ func (a *Analyzer) scoreFeatures(features audio.Features, topK int, totalStart t
 	matchMs := math.Round((float64(time.Since(matchStart).Microseconds())/1000.0)*100) / 100
 	totalMs := math.Round((float64(time.Since(totalStart).Microseconds())/1000.0)*100) / 100
 
-	var topMatch *fingerprint.Match
+	var topMatch *fingerprint.StoreMatch
 	maxSim := 0.0
 	if len(matches) > 0 {
 		m := matches[0]
