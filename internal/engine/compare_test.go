@@ -70,14 +70,22 @@ func TestCompareStores_CasesFormatsAndConcurrency(t *testing.T) {
 	_ = os.Remove(jsonCopyPath + ".lock")
 	_ = os.Remove(emptyPath + ".lock")
 
-	// 1. Missing paths must return ERR_INVALID_INPUT and create no files.
-	missingPath := filepath.Join(dir, "does-not-exist.db")
-	_, err := CompareStores(CompareOptions{PathA: missingPath, PathB: sqlitePath, Threshold: 0.85, MinOverlapFrames: 8})
-	if serrors.ExtractCode(err) != serrors.CodeInvalidInput {
-		t.Fatalf("expected ERR_INVALID_INPUT for missing --a, got %v", err)
-	}
-	if _, statErr := os.Stat(missingPath); !os.IsNotExist(statErr) {
-		t.Fatalf("missing path %s must not be created", missingPath)
+	// 1. Missing --a or --b across json, jsonl, sqlite must return ERR_INVALID_INPUT and create no files or sidecars.
+	for _, ext := range []string{".json", ".jsonl", ".db"} {
+		missingA := filepath.Join(dir, "missing-a"+ext)
+		missingB := filepath.Join(dir, "missing-b"+ext)
+
+		if _, err := CompareStores(CompareOptions{PathA: missingA, PathB: sqlitePath, Threshold: 0.85, MinOverlapFrames: 8}); serrors.ExtractCode(err) != serrors.CodeInvalidInput {
+			t.Fatalf("expected ERR_INVALID_INPUT for missing --a (%s), got %v", ext, err)
+		}
+		if _, err := CompareStores(CompareOptions{PathA: jsonPath, PathB: missingB, Threshold: 0.85, MinOverlapFrames: 8}); serrors.ExtractCode(err) != serrors.CodeInvalidInput {
+			t.Fatalf("expected ERR_INVALID_INPUT for missing --b (%s), got %v", ext, err)
+		}
+		for _, p := range []string{missingA, missingA + ".lock", missingA + "-wal", missingA + "-shm", missingB, missingB + ".lock", missingB + "-wal", missingB + "-shm"} {
+			if _, statErr := os.Stat(p); !os.IsNotExist(statErr) {
+				t.Fatalf("missing compare path/sidecar %s must not be created", p)
+			}
+		}
 	}
 
 	// 2. Invalid threshold returns ERR_INVALID_CONFIG.
@@ -135,7 +143,7 @@ func TestCompareStores_CasesFormatsAndConcurrency(t *testing.T) {
 		t.Fatalf("expected empty non-nil pairs against empty store, got %+v err=%v", resEmpty, err)
 	}
 
-	// 7. No .lock files created by compare.
+	// 7. No .lock files created by compare on existing stores (missing paths checked in step 1).
 	for _, lockPath := range []string{jsonPath + ".lock", jsonCopyPath + ".lock", sqlitePath + ".lock", emptyPath + ".lock"} {
 		if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
 			t.Fatalf("read-only compare must not create lock file %s", lockPath)

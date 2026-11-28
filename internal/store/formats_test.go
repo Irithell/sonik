@@ -1,8 +1,8 @@
 package store
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"math"
@@ -203,23 +203,24 @@ func TestSQLite_SchemaVersionAndSecurityHeaderMismatch(t *testing.T) {
 	}
 	_ = sFuture.Close()
 
-	// 2. Non-SQLite file opened as SQLite must fail without overwriting.
+	// 2. Non-SQLite file opened as SQLite must fail without modifying SHA-256 hash.
 	jsonPath := filepath.Join(dir, "real.json")
 	jsonBytes := []byte(`{"version":2,"signatures":[]}`)
 	if err := os.WriteFile(jsonPath, jsonBytes, 0o644); err != nil {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
+	jsonHashBefore := sha256.Sum256(jsonBytes)
 	sAsSQLite, _ := NewWithOptionsAndFormat(jsonPath, FormatSQLite, defaultLockTimeout)
 	if err := sAsSQLite.Load(); serrors.ExtractCode(err) != serrors.CodeStoreIO || !strings.Contains(err.Error(), "not a SQLite database") {
 		t.Fatalf("expected ERR_STORE_IO 'not a SQLite database', got %v", err)
 	}
 	_ = sAsSQLite.Close()
 	afterJSON, _ := os.ReadFile(jsonPath)
-	if !bytes.Equal(afterJSON, jsonBytes) {
-		t.Fatalf("JSON file was modified when opened with FormatSQLite")
+	if sha256.Sum256(afterJSON) != jsonHashBefore {
+		t.Fatalf("JSON file SHA-256 changed when opened with FormatSQLite")
 	}
 
-	// 3. SQLite file opened as FormatJSON must fail on Load and Add without overwriting.
+	// 3. SQLite file opened as FormatJSON must fail on Load and Add without modifying SHA-256 hash.
 	realDB := filepath.Join(dir, "real.db")
 	sDB, _ := NewWithOptionsAndFormat(realDB, FormatSQLite, defaultLockTimeout)
 	if err := sDB.AddBatch([]fingerprint.Signature{{ID: "k1", Label: "l", Variant: "original", CreatedAt: "2026-11-28T00:00:00Z", Fingerprint: []uint32{1, 2, 3, 4}}}); err != nil {
@@ -230,6 +231,7 @@ func TestSQLite_SchemaVersionAndSecurityHeaderMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile realDB failed: %v", err)
 	}
+	dbHashBefore := sha256.Sum256(origDBBytes)
 
 	sAsJSON, _ := NewWithOptionsAndFormat(realDB, FormatJSON, defaultLockTimeout)
 	if err := sAsJSON.Load(); serrors.ExtractCode(err) != serrors.CodeStoreIO {
@@ -239,8 +241,8 @@ func TestSQLite_SchemaVersionAndSecurityHeaderMismatch(t *testing.T) {
 		t.Fatalf("expected ERR_STORE_IO adding to SQLite as JSON, got %v", err)
 	}
 	afterDBBytes, _ := os.ReadFile(realDB)
-	if !bytes.Equal(origDBBytes, afterDBBytes) {
-		t.Fatalf("SQLite file was overwritten when opened with FormatJSON")
+	if sha256.Sum256(afterDBBytes) != dbHashBefore {
+		t.Fatalf("SQLite file SHA-256 changed when opened with FormatJSON")
 	}
 }
 
@@ -391,6 +393,64 @@ func TestSQLiteAndJSONL_Multiprocess4x25Adds(t *testing.T) {
 			if len(items) != workers*addsPerWorker {
 				t.Fatalf("expected %d signatures in %s, got %d", workers*addsPerWorker, tc.name, len(items))
 			}
+			seenIDs := make(map[string]struct{}, len(items))
+			seenLabels := make(map[string]struct{}, len(items))
+			for _, it := range items {
+				if _, dup := seenIDs[it.ID]; dup {
+					t.Fatalf("duplicate signature ID %q in %s", it.ID, tc.name)
+				}
+				seenIDs[it.ID] = struct{}{}
+				if _, dup := seenLabels[it.Label]; dup {
+					t.Fatalf("duplicate label %q in %s", it.Label, tc.name)
+				}
+				seenLabels[it.Label] = struct{}{}
+			}
 		})
+	}
+}
+
+func TestTwoIndependentStores_ReloadOnlyChangedStore(t *testing.T) {
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "main.json")
+	extraPath := filepath.Join(dir, "extra.db")
+
+	rawMain, _ := NewBackend(mainPath, FormatJSON, time.Second)
+	rawExtra, _ := NewBackend(extraPath, FormatSQLite, time.Second)
+	cbMain := &countingBackend{inner: rawMain}
+	cbExtra := &countingBackend{inner: rawExtra}
+	sMain := NewWithBackend(cbMain)
+	sExtra := NewWithBackend(cbExtra)
+	defer sMain.Close()
+	defer sExtra.Close()
+
+	if err := sMain.Load(); err != nil {
+		t.Fatalf("Load main failed: %v", err)
+	}
+	if err := sExtra.Load(); err != nil {
+		t.Fatalf("Load extra failed: %v", err)
+	}
+	mainLoadsBase := cbMain.loads()
+	extraLoadsBase := cbExtra.loads()
+
+	extExtra, _ := NewWithOptionsAndFormat(extraPath, FormatSQLite, time.Second)
+	defer extExtra.Close()
+	if err := extExtra.AddBatch([]fingerprint.Signature{{
+		ID: "ext-1", Label: "fresh", Variant: "original", CreatedAt: "2026-11-28T00:00:00Z", Fingerprint: []uint32{1, 2, 3, 4},
+	}}); err != nil {
+		t.Fatalf("external AddBatch failed: %v", err)
+	}
+
+	if _, err := sMain.List(); err != nil {
+		t.Fatalf("List main failed: %v", err)
+	}
+	itemsExtra, err := sExtra.List()
+	if err != nil || len(itemsExtra) != 1 {
+		t.Fatalf("List extra failed: len=%d err=%v", len(itemsExtra), err)
+	}
+	if cbMain.loads() != mainLoadsBase {
+		t.Fatalf("expected 0 extra Loads on untouched main store, got %d -> %d", mainLoadsBase, cbMain.loads())
+	}
+	if cbExtra.loads() != extraLoadsBase+1 {
+		t.Fatalf("expected +1 Load on modified extra store, got %d -> %d", extraLoadsBase, cbExtra.loads())
 	}
 }

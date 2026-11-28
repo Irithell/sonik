@@ -1540,3 +1540,37 @@ func TestWorkerLoop_MultiStoreRoutingAndSubset(t *testing.T) {
 		t.Fatalf("expected analyze stores:[alpha] to match only alpha, got %s", rawAnalyzeAlpha)
 	}
 }
+
+func TestCLI_DuplicateStoreFlagPathAndRegisterTwoStoresErrInvalidConfig(t *testing.T) {
+	dir := t.TempDir()
+	// Verify --store ./a.json --store a.json triggers ERR_INVALID_CONFIG via bindCommonFlags + engine.New.
+	cfg := config.Default()
+	fs := flag.NewFlagSet("analyze", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	bindCommonFlags(fs, &cfg)
+	pA := filepath.Join(dir, "a.json")
+	pDotA := filepath.Join(dir, ".", "a.json")
+	if err := fs.Parse([]string{"--store", pDotA, "--store", pA}); err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if _, err := engine.NewWithExtractor(cfg, &workerFakeExtractor{}, nil); serrors.ExtractCode(err) != serrors.CodeInvalidConfig {
+		t.Fatalf("expected ERR_INVALID_CONFIG for duplicate canonical --store paths, got %v", err)
+	}
+
+	// Verify runRegister with two distinct stores returns ERR_INVALID_CONFIG.
+	cfgTwo := config.Default()
+	cfgTwo.Stores = []config.StoreSpec{
+		{Name: "s1", Path: filepath.Join(dir, "s1.json")},
+		{Name: "s2", Path: filepath.Join(dir, "s2.json")},
+	}
+	aTwo, err := engine.NewWithExtractor(cfgTwo, &workerFakeExtractor{}, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor two stores failed: %v", err)
+	}
+	defer aTwo.Close()
+
+	var out bytes.Buffer
+	if err := executeRegisterCLI(context.Background(), cfgTwo, aTwo, strings.NewReader("audio"), &out, "lbl", "0", "-"); serrors.ExtractCode(err) != serrors.CodeInvalidConfig {
+		t.Fatalf("expected ERR_INVALID_CONFIG for CLI register with two stores, got %v", err)
+	}
+}
