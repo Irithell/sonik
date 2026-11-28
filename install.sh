@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -eu
 
 REPO="Irithell/sonik"
 BASE_URL="https://github.com/${REPO}/releases/latest/download"
+tmp_dir=""
 
 detect_os() {
   local uname_s
@@ -78,14 +79,14 @@ verify_checksum() {
 }
 
 main() {
-  local os arch asset_name install_dir tmp_dir
+  local os arch asset_name install_dir
   os="$(detect_os)"
   arch="$(detect_arch)"
   asset_name="sonik-${os}-${arch}"
   install_dir="$(resolve_install_dir)"
 
-  tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "$tmp_dir"' EXIT
+  trap 'if [ -n "${tmp_dir:-}" ]; then rm -rf "$tmp_dir"; fi' EXIT
+  tmp_dir=$(mktemp -d)
 
   echo "Downloading ${asset_name} from ${REPO}..."
   curl -fsSL "${BASE_URL}/${asset_name}" -o "${tmp_dir}/${asset_name}"
