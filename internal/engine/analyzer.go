@@ -53,8 +53,10 @@ type ListEntry struct {
 }
 
 type namedStore struct {
-	spec  config.StoreSpec
-	store *store.Store
+	spec         config.StoreSpec
+	store        *store.Store
+	readOnlySigs []fingerprint.Signature
+	isReadOnly   bool
 }
 
 // AudioSource identifies a file path or in-memory audio buffer for registration.
@@ -139,6 +141,49 @@ func NewWithExtractor(cfg config.Config, extractor audio.FeatureExtractor, logge
 		}
 		byName[spec.Name] = len(stores)
 		stores = append(stores, namedStore{spec: spec, store: s})
+	}
+
+	return &Analyzer{
+		cfg:         cfg,
+		extractor:   extractor,
+		stores:      stores,
+		storeByName: byName,
+		logger:      logger,
+		now:         time.Now,
+		randReader:  rand.Reader,
+	}, nil
+}
+
+// NewReadOnly loads all configured stores using read-only inspection (no files, .lock, or -wal/-shm created).
+func NewReadOnly(cfg config.Config, logger *slog.Logger) (*Analyzer, error) {
+	return NewReadOnlyWithExtractor(cfg, audio.NewExtractor(cfg), logger)
+}
+
+// NewReadOnlyWithExtractor creates a read-only [Analyzer] with an injectable [audio.FeatureExtractor].
+func NewReadOnlyWithExtractor(cfg config.Config, extractor audio.FeatureExtractor, logger *slog.Logger) (*Analyzer, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, serrors.Wrap(serrors.CodeInvalidConfig, "invalid configuration", err)
+	}
+	if extractor == nil {
+		return nil, serrors.New(serrors.CodeInvalidConfig, "extractor must not be nil")
+	}
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+
+	stores := make([]namedStore, 0, len(cfg.Stores))
+	byName := make(map[string]int, len(cfg.Stores))
+	for _, spec := range cfg.Stores {
+		sigs, err := store.ReadOnlySignatures(spec.Path, store.Format(cfg.StoreFormat))
+		if err != nil {
+			return nil, err
+		}
+		byName[spec.Name] = len(stores)
+		stores = append(stores, namedStore{
+			spec:         spec,
+			readOnlySigs: sigs,
+			isReadOnly:   true,
+		})
 	}
 
 	return &Analyzer{
@@ -531,6 +576,9 @@ func (a *Analyzer) ListEntries(storeNames []string) ([]ListEntry, error) {
 func (a *Analyzer) Close() error {
 	var firstErr error
 	for _, ns := range a.stores {
+		if ns.store == nil {
+			continue
+		}
 		if err := ns.store.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -783,9 +831,15 @@ func (a *Analyzer) scoreFeatures(features audio.Features, topK int, selected []n
 
 	var allEntries []fingerprint.StoreSignature
 	for _, ns := range selected {
-		sigs, err := ns.store.List()
-		if err != nil {
-			return AnalysisResult{}, err
+		var sigs []fingerprint.Signature
+		if ns.isReadOnly {
+			sigs = ns.readOnlySigs
+		} else {
+			var err error
+			sigs, err = ns.store.List()
+			if err != nil {
+				return AnalysisResult{}, err
+			}
 		}
 		for _, sig := range sigs {
 			allEntries = append(allEntries, fingerprint.StoreSignature{

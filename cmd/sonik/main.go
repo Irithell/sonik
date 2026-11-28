@@ -118,6 +118,8 @@ func main() {
 		err = runImport(&cfg, logger, args)
 	case "compare":
 		err = runCompare(&cfg, args)
+	case "calibrate":
+		err = runCalibrate(&cfg, logger, args)
 	case "worker":
 		err = runWorker(&cfg, logger, args)
 	default:
@@ -159,6 +161,7 @@ COMMANDS:
     export   [flags] --out <path>            Export store signatures to JSON, JSONL, or SQLite
     import   [flags] --in <path>             Import signatures from JSON, JSONL, or SQLite
     compare  [flags] --a <path> --b <path>   Compare signatures in store A against store B
+    calibrate [flags] --positives <dir> --negatives <dir>  Optimize threshold across audio sets
     worker   [flags]                         Run persistent JSON-lines worker on stdin/stdout
     doctor   [flags]                         Verify ffmpeg, fpcalc, and store directory access
     update                                   Download and install the latest sonik release
@@ -815,6 +818,39 @@ func executeCompareCLI(pretty bool, out io.Writer, opts engine.CompareOptions) e
 		return err
 	}
 	writeJSON(out, cliResponse{OK: true, Data: res}, pretty)
+	return nil
+}
+
+func runCalibrate(cfg *config.Config, logger *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("calibrate", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	bindCommonFlags(fs, cfg)
+
+	var posDir string
+	var negDir string
+	var recursive bool
+	fs.StringVar(&posDir, "positives", "", "directory containing positive audio samples")
+	fs.StringVar(&negDir, "negatives", "", "directory containing negative audio samples")
+	fs.BoolVar(&recursive, "recursive", false, "recursively scan subdirectories")
+
+	if err := fs.Parse(args); err != nil {
+		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid calibrate flags", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return serrors.Wrap(serrors.CodeInvalidConfig, "invalid configuration", err)
+	}
+
+	res, err := engine.Calibrate(context.Background(), engine.CalibrateOptions{
+		Config:       *cfg,
+		Logger:       logger,
+		PositivesDir: posDir,
+		NegativesDir: negDir,
+		Recursive:    recursive,
+	})
+	if err != nil {
+		return err
+	}
+	writeJSON(os.Stdout, cliResponse{OK: true, Data: res}, cfg.Pretty)
 	return nil
 }
 

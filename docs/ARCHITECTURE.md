@@ -34,6 +34,7 @@ internal/config/config.go    Flag/environment loading and limit validation
 internal/errors/errors.go    Typed error catalog
 internal/audio/extractor.go  Single-pass ffmpeg PCM decode and fpcalc stdin pipe
 internal/audio/acoustics.go  Linear PCM s16le acoustic signal computation
+internal/audiofiles/         Audio extension filtering and directory expansion
 internal/fingerprint/        Sliding-window Hamming similarity matcher
 internal/store/backend.go        Store Backend interface
 internal/store/format.go         Format selection (auto, json, jsonl, sqlite)
@@ -45,6 +46,7 @@ internal/store/lock_unix.go      Unix flock implementation (//go:build unix)
 internal/store/lock_windows.go   Windows LockFileEx implementation (//go:build windows)
 internal/store/store.go        sync.RWMutex in-memory cache with auto-reload delegating to Backend
 internal/engine/analyzer.go  Register, Analyze, List, Remove, Export, and Import orchestration
+internal/engine/calibrate.go Read-only threshold optimization (`sonik calibrate`)
 internal/engine/compare.go   Read-only directional multi-goroutine store comparison (`sonik compare`)
 ```
 

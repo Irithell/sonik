@@ -1697,3 +1697,18 @@ func TestDoctorCLI_InspectsMultipleStoresWithoutCreatingMissingFiles(t *testing.
 func fmtLabel(i int) string {
 	return fmt.Sprintf("lbl-%d", i)
 }
+
+func TestCalibrateCLI_ValidationFlags(t *testing.T) {
+	cfg := config.Default()
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "s.json"))
+
+	err := runCalibrate(&cfg, nil, []string{"--negatives", t.TempDir()})
+	if serrors.ExtractCode(err) != serrors.CodeInvalidConfig {
+		t.Fatalf("expected ERR_INVALID_CONFIG for missing --positives, got %v", err)
+	}
+
+	err = runCalibrate(&cfg, nil, []string{"--unknown-flag"})
+	if serrors.ExtractCode(err) != serrors.CodeInvalidRequest {
+		t.Fatalf("expected ERR_INVALID_REQUEST for unknown calibrate flag, got %v", err)
+	}
+}

@@ -159,7 +159,8 @@ sonik list     [flags]
 sonik remove   [flags] (--id <id> | --label <name>)
 sonik export   [flags] --out <path> [--out-format auto|json|jsonl|sqlite] [--overwrite]
 sonik import   [flags] --in <path> [--in-format auto|json|jsonl|sqlite] [--on-conflict fail|skip]
-sonik compare  [flags] --a <path> --b <path> [--threshold 0.85] [--min-overlap <n>]
+sonik compare   [flags] --a <path> --b <path> [--threshold 0.85] [--min-overlap <n>]
+sonik calibrate [flags] --positives <dir> --negatives <dir> [--recursive]
 sonik worker   [flags]
 sonik doctor   [flags]
 sonik update
@@ -380,6 +381,14 @@ Supported extensions under `--store-format auto` are `.jsonl` (`jsonl`), `.db`/`
 ```
 
 `compare` is read-only and CLI-only (no worker op). It directionally compares each signature in `--a` against its best match in `--b` above `--threshold` (`[0.0, 1.0]`, default `0.85`), returning `compared` counts and sorted `pairs` (`a`, `b`, `similarity`, `offset_frames`, `overlap_frames`). Passing the same path for `--a` and `--b` skips self-pairs (`a.signature_id == b.signature_id`) to detect internal duplicates.
+
+### Calibrate Thresholds
+
+```bash
+./bin/sonik calibrate --store ./signatures.json --positives ./samples/pos --negatives ./samples/neg [--recursive]
+```
+
+`calibrate` is read-only and CLI-only (no worker op). It analyzes recognized audio files (`.mp3`, `.ogg`, `.opus`, `.wav`, `.flac`, `.m4a`, `.aac`, `.webm`, `.mp4`, `.mkv`, `.wma`, ignoring hidden dotfiles) in `--positives` and `--negatives` against one or more `--store` paths using `--concurrency` workers, reports percentile statistics (`min`, `p05`, `p50`, `p95`, `max`, and `insufficient_fingerprint`), and finds `suggested_threshold` minimizing classification errors (`false_positives + false_negatives`) while breaking ties in favor of the widest margin around the midpoint. If either set yields zero valid scores, `suggested_threshold` is `null`. Failed files are reported under `errors` without aborting the run.
 
 ### Persistent Worker Mode
 
