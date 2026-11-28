@@ -41,7 +41,20 @@ jobs:
         run: go test -run '^$' -bench . -benchtime 1x ./internal/fingerprint ./internal/engine
 
       - name: Validate shell scripts syntax
-        run: bash -n scripts/*.sh install.sh
+        run: bash -n scripts/*.sh scripts/test_install.sh install.sh
+
+      - name: Run install script tests
+        run: |
+          sh scripts/test_install.sh
+          bash scripts/test_install.sh
+
+      - name: Run shellcheck (if available)
+        run: |
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck install.sh scripts/*.sh || echo "::warning::shellcheck reported findings"
+          else
+            echo "shellcheck not installed on runner"
+          fi
 
       - name: Build binary (CGO disabled)
         run: CGO_ENABLED=0 go build ./...
