@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-11-29
+
+### Fixed
+
+- sonik update on Android/Termux now finds CA certificates ($PREFIX/etc/tls/cert.pem or /system/etc/security/cacerts) when the system roots are not at the usual Linux paths. Together with the DNS fallback of 0.2.2, this makes the update command work there.
+
 ## [0.2.2] - 2026-11-29
 
 ### Changed
@@ -82,7 +88,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configurable runtime limits (`--concurrency`, `--max-seconds`, `--max-bytes`, `--timeout-ms`, `--min-overlap`, `--silence-floor`, `--top-k`) and binary paths.
 - Standardized error catalog (`ERR_*`) and documentation (`README.md`, `ARCHITECTURE.md`, `ERROR_CODES.md`, `BENCHMARKS.md`).
 
-[Unreleased]: https://github.com/Irithell/sonik/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/Irithell/sonik/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/Irithell/sonik/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/Irithell/sonik/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Irithell/sonik/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Irithell/sonik/compare/v0.1.1...v0.2.0
