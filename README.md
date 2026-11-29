@@ -118,6 +118,8 @@ curl -fsSL https://github.com/Irithell/sonik/releases/latest/download/install.sh
 
 The installer detects your OS and architecture, verifies the SHA-256 checksum, renames the binary to `sonik`, and installs it into `$PREFIX/bin`, `/usr/local/bin`, or `~/.local/bin`.
 
+> **Self-update DNS on Android / Termux:** On systems where `/etc/resolv.conf` does not exist or is unreadable, `sonik update` falls back to `$PREFIX/etc/resolv.conf` or, if absent, to `1.1.1.1` and `8.8.8.8`. Set `SONIK_DNS` (comma-separated `host[:port]`) to select DNS servers when the fallback resolver is active (`SONIK_DNS` has no effect when `/etc/resolv.conf` is present and readable).
+
 ### Build
 
 Native build:
