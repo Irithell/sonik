@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-29
+
 ### Changed
 
 - install.sh keeps pipefail where the shell supports it, and the installer tests cover missing and empty checksums on Linux and macOS.
+
+### Fixed
+
+- sonik update now works on Android/Termux, where /etc/resolv.conf does not exist: DNS falls back to Termux's resolv.conf or public resolvers (1.1.1.1, 8.8.8.8); set SONIK_DNS to choose a server.
 
 ## [0.2.1] - 2026-11-28
 
@@ -76,7 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configurable runtime limits (`--concurrency`, `--max-seconds`, `--max-bytes`, `--timeout-ms`, `--min-overlap`, `--silence-floor`, `--top-k`) and binary paths.
 - Standardized error catalog (`ERR_*`) and documentation (`README.md`, `ARCHITECTURE.md`, `ERROR_CODES.md`, `BENCHMARKS.md`).
 
-[Unreleased]: https://github.com/Irithell/sonik/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/Irithell/sonik/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/Irithell/sonik/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Irithell/sonik/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Irithell/sonik/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Irithell/sonik/compare/v0.1.0...v0.1.1
