@@ -1,4 +1,6 @@
-<h1 align="center">sonik</h1>
+<h1 align="center">
+  <img src="assets/logo/sonik-logo.png" alt="sonik" width="360">
+</h1>
 
 <p align="center">
   <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.23+-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go 1.23+" /></a>
