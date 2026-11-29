@@ -42,37 +42,10 @@ func buildUpdateResolver() *net.Resolver {
 	return newFallbackResolver(servers, defaultDNSTimeout)
 }
 
-// newUpdateHTTPClient builds the HTTP client for sonik update. When resolver is
-// nil, it returns the unmodified default client behavior; when a fallback
-// resolver is active, only DialContext is customized on a cloned DefaultTransport.
+// newUpdateHTTPClient builds the HTTP client for sonik update using default TLS
+// roots (including Go's standard SSL_CERT_FILE and SSL_CERT_DIR support).
 func newUpdateHTTPClient(resolver *net.Resolver) *http.Client {
-	client := &http.Client{Timeout: 30 * time.Second}
-	if resolver == nil {
-		return client
-	}
-
-	var transport *http.Transport
-	if base, ok := http.DefaultTransport.(*http.Transport); ok {
-		transport = base.Clone()
-	} else {
-		transport = &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          100,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ExpectContinueTimeout: 1 * time.Second,
-		}
-	}
-
-	dialer := &net.Dialer{
-		Timeout:   30 * time.Second,
-		KeepAlive: 30 * time.Second,
-		Resolver:  resolver,
-	}
-	transport.DialContext = dialer.DialContext
-	client.Transport = transport
-	return client
+	return newUpdateHTTPClientWithRoots(resolver, nil)
 }
 
 // resolveDNSConfig decides whether a fallback resolver is required and returns

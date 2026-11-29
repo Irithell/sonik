@@ -380,9 +380,10 @@ func inspectDoctor(cfg *config.Config) (map[string]any, error) {
 }
 
 func runUpdate(pretty bool) error {
-	client := newUpdateHTTPClient(buildUpdateResolver())
+	resolver := buildUpdateResolver()
+	baseClient := newUpdateHTTPClient(resolver)
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoSlug)
-	rel, err := fetchLatestRelease(client, apiURL)
+	rel, client, err := fetchLatestReleaseWithCABackup(baseClient, resolver, apiURL)
 	if err != nil {
 		return err
 	}
