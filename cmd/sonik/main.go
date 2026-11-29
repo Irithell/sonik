@@ -380,27 +380,11 @@ func inspectDoctor(cfg *config.Config) (map[string]any, error) {
 }
 
 func runUpdate(pretty bool) error {
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := newUpdateHTTPClient(buildUpdateResolver())
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoSlug)
-	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+	rel, err := fetchLatestRelease(client, apiURL)
 	if err != nil {
-		return serrors.Wrap(serrors.CodeInvalidRequest, "failed to create release check request", err)
-	}
-	req.Header.Set("User-Agent", "sonik-updater")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return serrors.Wrap(serrors.CodeInvalidRequest, "failed to query latest release", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return serrors.New(serrors.CodeInvalidRequest, fmt.Sprintf("release API returned status %d", resp.StatusCode))
-	}
-
-	var rel githubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-		return serrors.Wrap(serrors.CodeInvalidRequest, "failed to decode release metadata", err)
+		return err
 	}
 
 	if rel.TagName == version {
@@ -486,6 +470,30 @@ func runUpdate(pretty bool) error {
 		},
 	}, pretty)
 	return nil
+}
+
+func fetchLatestRelease(client *http.Client, apiURL string) (githubRelease, error) {
+	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+	if err != nil {
+		return githubRelease{}, serrors.Wrap(serrors.CodeInvalidRequest, "failed to create release check request", err)
+	}
+	req.Header.Set("User-Agent", "sonik-updater")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return githubRelease{}, serrors.Wrap(serrors.CodeInvalidRequest, "failed to query latest release", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return githubRelease{}, serrors.New(serrors.CodeInvalidRequest, fmt.Sprintf("release API returned status %d", resp.StatusCode))
+	}
+
+	var rel githubRelease
+	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+		return githubRelease{}, serrors.Wrap(serrors.CodeInvalidRequest, "failed to decode release metadata", err)
+	}
+	return rel, nil
 }
 
 func downloadBytes(client *http.Client, url string) ([]byte, error) {
