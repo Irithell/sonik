@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-11-30
+
+### Fixed
+
+- Silent audio no longer matches with similarity 1.0. Chromaprint repeats the same frame for silence, so a silent query scored 1.0 against a silent reference and about 0.9 against a reference that starts with silence. Matching now skips query frames equal to the previous frame, and `--min-overlap` counts only the frames that differ. `analyze` returns `has_sufficient_fingerprint: false` and `top_match: null` for silent audio, and `register` rejects a silent reference with `ERR_FINGERPRINT_TOO_SHORT`.
+
 ## [0.2.3] - 2026-11-29
 
 ### Fixed
@@ -88,7 +94,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configurable runtime limits (`--concurrency`, `--max-seconds`, `--max-bytes`, `--timeout-ms`, `--min-overlap`, `--silence-floor`, `--top-k`) and binary paths.
 - Standardized error catalog (`ERR_*`) and documentation (`README.md`, `ARCHITECTURE.md`, `ERROR_CODES.md`, `BENCHMARKS.md`).
 
-[Unreleased]: https://github.com/Irithell/sonik/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/Irithell/sonik/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/Irithell/sonik/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/Irithell/sonik/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/Irithell/sonik/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Irithell/sonik/compare/v0.2.0...v0.2.1

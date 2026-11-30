@@ -121,6 +121,43 @@ func TestAnalyzer_RegisterAnalyzeListRemove(t *testing.T) {
 	}
 }
 
+func TestAnalyzer_SilentAudioIsInsufficient(t *testing.T) {
+	cfg := config.Default()
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "signatures.json"))
+
+	silence := make([]uint32, 50)
+	for i := range silence {
+		silence[i] = 627964279 // fpcalc output for every frame of digital silence
+	}
+	fake := &fakeExtractor{
+		fpByPath: map[string][]uint32{
+			"ref.ogg":    {10, 20, 30, 40, 50, 60, 70, 80, 90, 100},
+			"silent.ogg": silence,
+		},
+		fpBytes: silence,
+	}
+	a, err := NewWithExtractor(cfg, fake, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+	defer a.Close()
+
+	if _, err := a.RegisterFile(context.Background(), "silent.ogg", "silent", RegisterOptions{}); serrors.ExtractCode(err) != serrors.CodeFingerprintTooShort {
+		t.Fatalf("expected ERR_FINGERPRINT_TOO_SHORT for silent reference, got %v", err)
+	}
+	if _, err := a.RegisterFile(context.Background(), "ref.ogg", "alert", RegisterOptions{}); err != nil {
+		t.Fatalf("RegisterFile failed: %v", err)
+	}
+
+	res, err := a.AnalyzeBytes(context.Background(), []byte("q"), 5)
+	if err != nil {
+		t.Fatalf("AnalyzeBytes failed: %v", err)
+	}
+	if res.HasSufficientFingerprint || res.TopMatch != nil || res.FingerprintFrames != len(silence) {
+		t.Fatalf("expected insufficient fingerprint and no match for silent query, got %+v", res)
+	}
+}
+
 func TestNew_InvalidConfigReturnsErrInvalidConfig(t *testing.T) {
 	cfg := config.Default()
 	cfg.MaxConcurrency = 0
@@ -249,14 +286,17 @@ func TestMultiStore_UnionMarginOutsideTopKReloadAndNoStoreLeak(t *testing.T) {
 	jsonPath := filepath.Join(dir, "main.json")
 	sqlitePath := filepath.Join(dir, "extra.db")
 
-	queryFP := make([]uint32, 16) // all zeros
+	queryFP := make([]uint32, 16) // distinct frames: repeated frames are not compared
+	for i := range queryFP {
+		queryFP[i] = uint32(i) << 16
+	}
 	sameLabelFP2 := make([]uint32, 16)
 	for i := range sameLabelFP2 {
-		sameLabelFP2[i] = 1 // 1 bit diff per frame -> similarity = 1 - 1/32 = 0.9688
+		sameLabelFP2[i] = queryFP[i] ^ 1 // 1 bit diff per frame -> similarity = 1 - 1/32 = 0.9688
 	}
 	otherLabelFP := make([]uint32, 16)
 	for i := range otherLabelFP {
-		otherLabelFP[i] = 0x0f // 4 bits diff per frame = 64/512 = 0.8750
+		otherLabelFP[i] = queryFP[i] ^ 0x0f // 4 bits diff per frame = 64/512 = 0.8750
 	}
 
 	// Seed JSON store ("main") with 2 signatures of label "hit" (one exact, one 1-bit off)

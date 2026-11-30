@@ -335,10 +335,10 @@ func (a *Analyzer) registerInto(
 		return nil, nil, err
 	}
 
-	if len(base.Fingerprint) < a.cfg.MinOverlapFrames {
+	if n := fingerprint.InformativeFrames(base.Fingerprint); n < a.cfg.MinOverlapFrames {
 		return nil, nil, serrors.New(
 			serrors.CodeFingerprintTooShort,
-			fmt.Sprintf("fingerprint has %d frames, minimum required is %d", len(base.Fingerprint), a.cfg.MinOverlapFrames),
+			fmt.Sprintf("fingerprint has %d informative frames, minimum required is %d", n, a.cfg.MinOverlapFrames),
 		)
 	}
 
@@ -371,7 +371,7 @@ func (a *Analyzer) registerInto(
 			}
 		}
 
-		if len(fp) < a.cfg.MinOverlapFrames {
+		if fingerprint.InformativeFrames(fp) < a.cfg.MinOverlapFrames {
 			continue
 		}
 
@@ -850,7 +850,7 @@ func (a *Analyzer) scoreFeatures(features audio.Features, topK int, selected []n
 	}
 
 	fpFrames := len(features.Fingerprint)
-	sufficient := fpFrames >= a.cfg.MinOverlapFrames
+	sufficient := fingerprint.InformativeFrames(features.Fingerprint) >= a.cfg.MinOverlapFrames
 
 	matchStart := time.Now()
 	matches := []fingerprint.StoreMatch{}

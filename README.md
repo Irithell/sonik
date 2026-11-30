@@ -198,7 +198,7 @@ Setting `--max-seconds`, `--max-bytes`, `--timeout-ms`, or `--lock-timeout-ms` t
 | `--timeout-ms` | `SONIK_PROCESS_TIMEOUT_MS` | 15000 | Max runtime per media subprocess before cancellation |
 | `--lock-timeout-ms` | `SONIK_LOCK_TIMEOUT_MS` | 5000 | Max wait for `<store>.lock` during writes; 0 waits indefinitely |
 | `--shutdown-timeout-ms` | `SONIK_SHUTDOWN_TIMEOUT_MS` | 10000 | Worker graceful shutdown timeout in ms after `SIGINT` or `SIGTERM`; 0 waits indefinitely |
-| `--min-overlap` | `SONIK_MIN_OVERLAP_FRAMES` | 8 | Minimum aligned Chromaprint frames required to score a pair; higher values reduce accidental matches on short clips |
+| `--min-overlap` | `SONIK_MIN_OVERLAP_FRAMES` | 8 | Minimum aligned informative Chromaprint frames (frames that differ from the previous frame) required to score a pair; higher values reduce accidental matches on short clips |
 | `--silence-floor` | `SONIK_SILENCE_FLOOR_DB` | -50 | RMS threshold in dB below which 250 ms windows are ignored when computing `audible_max_jump_db` and `clipped_ratio` |
 | `--top-k` | `SONIK_TOP_K` | 5 | Number of highest-scoring candidates returned in `matches`; useful for inspecting runner-ups, alternative variants, or ambiguous ties |
 | `--id-pattern` | `SONIK_ID_PATTERN` | `{rand}` | Template used by `register` to generate signature `id` values |
@@ -247,7 +247,7 @@ cat ./reference.ogg | ./bin/sonik register --store ./signatures.json --label ale
 
 `register` creates one signature per value in `--pitch-shifts`; the value `0` produces the `original` variant. The example above therefore returns three signatures that share one label. Fingerprint arrays are shortened to two values for readability.
 
-`register` fails with `ERR_FINGERPRINT_TOO_SHORT` when the reference yields fewer frames than `--min-overlap`. See [Error Codes](docs/ERROR_CODES.md).
+`register` fails with `ERR_FINGERPRINT_TOO_SHORT` when the reference yields fewer informative frames than `--min-overlap`. Silence and steady sounds repeat the same frame, so a silent reference is rejected. See [Error Codes](docs/ERROR_CODES.md).
 
 If the newly registered audio has similarity `>= --dup-threshold` (default `0.85`, `0` disables) against an existing signature in the target store (compared only against that store), registration still succeeds with `ok: true` and adds a top-level `warnings` array containing `WARN_POSSIBLE_DUPLICATE` (`signature_id`, `label`, `variant`, `similarity`).
 
@@ -460,7 +460,7 @@ The `message` always starts with the error code. In CLI mode an error makes the 
 
 Check the fields of an `analyze` response in this order:
 
-1. `has_sufficient_fingerprint`: if `false`, the audio was too short to compare. Treat the result as inconclusive.
+1. `has_sufficient_fingerprint`: if `false`, the audio was too short or too silent to compare. Treat the result as inconclusive.
 2. `top_match`: if `null` while `has_sufficient_fingerprint` is `true`, the store has no signatures to compare against.
 3. `top_match.similarity`:
 
@@ -484,7 +484,7 @@ Example: the `analyze` response above has `has_sufficient_fingerprint: true`, si
 | Field | Type | Description |
 | :--- | :--- | :--- |
 | `fingerprint_frames` | `int` | Number of 32-bit Chromaprint sub-fingerprints extracted from the input (~1 frame per 0.12 s after ~2 s warm-up) |
-| `has_sufficient_fingerprint` | `bool` | `true` when `fingerprint_frames` >= `--min-overlap`; `false` on short audio where fingerprint matching is skipped |
+| `has_sufficient_fingerprint` | `bool` | `true` when the fingerprint has at least `--min-overlap` informative frames (frames that differ from the previous one); `false` on short or silent audio, where fingerprint matching is skipped |
 | `top_match` | `object \| null` | Highest-scoring entry from `matches`, or `null` when `has_sufficient_fingerprint` is `false` or the store is empty |
 | `matches` | `array` | Up to `top_k` registered signatures sorted by descending `similarity` |
 | `signals` | `object` | Acoustic measurements combined with top similarity indicators |
@@ -501,7 +501,7 @@ Example: the `analyze` response above has `has_sufficient_fingerprint: true`, si
 | `variant` | `string` | Registered variant identifier: `original` or `pitch:<signed semitones>` (e.g., `pitch:+2`, `pitch:-2`) |
 | `similarity` | `float` | Bit-level Hamming similarity in [0.0, 1.0]; 0.55 – 0.68 is noise floor, >= 0.85 is a strong match |
 | `offset_frames` | `int` | Frame shift that produced the best alignment; positive means the query has leading audio before the matched segment, negative means the query starts after the reference start Example: 3 means the query has about 3 frames (about 0.36 s) of audio before the part that matches the start of the reference. |
-| `overlap_frames` | `int` | Number of aligned frames compared at `offset_frames` |
+| `overlap_frames` | `int` | Number of aligned frames compared at `offset_frames`; repeated query frames (silence, steady sounds) are not compared |
 
 ### `signals` Fields
 

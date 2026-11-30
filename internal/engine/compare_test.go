@@ -21,14 +21,17 @@ func TestCompareStores_CasesFormatsAndConcurrency(t *testing.T) {
 	sqlitePath := filepath.Join(dir, "b.db")
 	emptyPath := filepath.Join(dir, "empty.jsonl")
 
-	fp1 := make([]uint32, 16) // zeros
+	fp1 := make([]uint32, 16) // distinct frames: repeated frames are not compared
+	for i := range fp1 {
+		fp1[i] = uint32(i) << 16
+	}
 	fp2 := make([]uint32, 16)
 	for i := range fp2 {
-		fp2[i] = 1 // 1 bit diff per frame -> similarity 0.9688 against fp1
+		fp2[i] = fp1[i] ^ 1 // 1 bit diff per frame -> similarity 0.9688 against fp1
 	}
 	fpUnrelated := make([]uint32, 16)
 	for i := range fpUnrelated {
-		fpUnrelated[i] = 0xffffffff // inverted bits vs zeros
+		fpUnrelated[i] = ^fp1[i] // inverted bits vs fp1
 	}
 
 	sigsA := []fingerprint.Signature{

@@ -22,6 +22,53 @@ func TestComputeSlidingSimilarity_OffsetAlignment(t *testing.T) {
 	}
 }
 
+// silentFrame is the sub-fingerprint fpcalc emits for every frame of digital silence.
+const silentFrame = 627964279
+
+func repeatFrame(v uint32, n int) []uint32 {
+	fp := make([]uint32, n)
+	for i := range fp {
+		fp[i] = v
+	}
+	return fp
+}
+
+func TestComputeSlidingSimilarity_SilenceDoesNotMatch(t *testing.T) {
+	silence := repeatFrame(silentFrame, 50)
+	audio := []uint32{10, 20, 30, 40, 50, 60, 70, 80, 90, 100}
+	refWithSilentIntro := append(repeatFrame(silentFrame, 20), audio...)
+
+	if res, ok := ComputeSlidingSimilarity(silence, silence, 8); ok {
+		t.Fatalf("silent query matched silent reference: %+v", res)
+	}
+	if res, ok := ComputeSlidingSimilarity(silence, refWithSilentIntro, 8); ok {
+		t.Fatalf("silent query matched silent intro of reference: %+v", res)
+	}
+
+	// Real audio preceded by silence still matches, compared only on its informative frames.
+	query := append(repeatFrame(silentFrame, 30), audio...)
+	res, ok := ComputeSlidingSimilarity(query, refWithSilentIntro, 8)
+	if !ok || res.Similarity != 1.0 || res.OverlapFrames != len(audio) {
+		t.Fatalf("expected exact match on %d informative frames, got ok=%v %+v", len(audio), ok, res)
+	}
+}
+
+func TestInformativeFrames(t *testing.T) {
+	cases := []struct {
+		fp   []uint32
+		want int
+	}{
+		{nil, 0},
+		{repeatFrame(silentFrame, 40), 1},
+		{[]uint32{1, 1, 2, 2, 3, 1}, 4},
+	}
+	for _, c := range cases {
+		if got := InformativeFrames(c.fp); got != c.want {
+			t.Fatalf("InformativeFrames(%v) = %d, want %d", c.fp, got, c.want)
+		}
+	}
+}
+
 func TestRankMatches_DistinctLabelMargin(t *testing.T) {
 	base := []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
 	sigs := []Signature{
