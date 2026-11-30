@@ -121,6 +121,43 @@ func TestAnalyzer_RegisterAnalyzeListRemove(t *testing.T) {
 	}
 }
 
+func TestAnalyzer_SilentAudioIsInsufficient(t *testing.T) {
+	cfg := config.Default()
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "signatures.json"))
+
+	silence := make([]uint32, 50)
+	for i := range silence {
+		silence[i] = 627964279 // fpcalc output for every frame of digital silence
+	}
+	fake := &fakeExtractor{
+		fpByPath: map[string][]uint32{
+			"ref.ogg":    {10, 20, 30, 40, 50, 60, 70, 80, 90, 100},
+			"silent.ogg": silence,
+		},
+		fpBytes: silence,
+	}
+	a, err := NewWithExtractor(cfg, fake, nil)
+	if err != nil {
+		t.Fatalf("NewWithExtractor failed: %v", err)
+	}
+	defer a.Close()
+
+	if _, err := a.RegisterFile(context.Background(), "silent.ogg", "silent", RegisterOptions{}); serrors.ExtractCode(err) != serrors.CodeFingerprintTooShort {
+		t.Fatalf("expected ERR_FINGERPRINT_TOO_SHORT for silent reference, got %v", err)
+	}
+	if _, err := a.RegisterFile(context.Background(), "ref.ogg", "alert", RegisterOptions{}); err != nil {
+		t.Fatalf("RegisterFile failed: %v", err)
+	}
+
+	res, err := a.AnalyzeBytes(context.Background(), []byte("q"), 5)
+	if err != nil {
+		t.Fatalf("AnalyzeBytes failed: %v", err)
+	}
+	if res.HasSufficientFingerprint || res.TopMatch != nil || res.FingerprintFrames != len(silence) {
+		t.Fatalf("expected insufficient fingerprint and no match for silent query, got %+v", res)
+	}
+}
+
 func TestNew_InvalidConfigReturnsErrInvalidConfig(t *testing.T) {
 	cfg := config.Default()
 	cfg.MaxConcurrency = 0
