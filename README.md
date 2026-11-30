@@ -108,6 +108,15 @@ ffmpeg -version
 fpcalc -version
 ```
 
+### Package Managers
+
+These packages install `ffmpeg` and `fpcalc` as dependencies.
+
+| Platform | Package Manager | Command |
+| :--- | :--- | :--- |
+| ![Homebrew](https://img.shields.io/badge/macOS%20%2F%20Linux-Homebrew-FBB040?style=flat-square&logo=homebrew&logoColor=white) | [`brew` tap](https://github.com/Irithell/homebrew-sonik) | `brew install irithell/sonik/sonik` |
+| ![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=dotnet&logoColor=white) | [`scoop` bucket](https://github.com/Irithell/scoop-sonik) | `scoop bucket add sonik https://github.com/Irithell/scoop-sonik` then `scoop install sonik/sonik` |
+
 ### Quick Install
 
 Linux, macOS, and Android / Termux:
