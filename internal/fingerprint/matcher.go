@@ -53,13 +53,39 @@ func ScorePair(query []uint32, ref []uint32, minOverlapFrames int) (SlidingResul
 	return ComputeSlidingSimilarity(query, ref, minOverlapFrames)
 }
 
+// InformativeFrames counts frames that differ from the previous frame.
+// Chromaprint emits the same sub-fingerprint for every frame of silence or a steady
+// signal, so repeated frames carry no information and are not compared.
+func InformativeFrames(fp []uint32) int {
+	n := 0
+	for i := range fp {
+		if i == 0 || fp[i] != fp[i-1] {
+			n++
+		}
+	}
+	return n
+}
+
 // ComputeSlidingSimilarity computes the maximum bit-level Hamming similarity
-// between query and ref across all offsets with at least minOverlapFrames overlapping frames.
+// between query and ref across all offsets with at least minOverlapFrames overlapping
+// informative query frames (see [InformativeFrames]); repeated query frames are skipped.
 func ComputeSlidingSimilarity(query []uint32, ref []uint32, minOverlapFrames int) (SlidingResult, bool) {
 	qLen := len(query)
 	rLen := len(ref)
 
 	if qLen < minOverlapFrames || rLen < minOverlapFrames {
+		return SlidingResult{}, false
+	}
+
+	// informative[i] is the number of informative query frames in query[:i].
+	informative := make([]int, qLen+1)
+	for i := range query {
+		informative[i+1] = informative[i]
+		if i == 0 || query[i] != query[i-1] {
+			informative[i+1]++
+		}
+	}
+	if informative[qLen] < minOverlapFrames {
 		return SlidingResult{}, false
 	}
 
@@ -83,20 +109,25 @@ func ComputeSlidingSimilarity(query []uint32, ref []uint32, minOverlapFrames int
 		if rLen-startR < overlap {
 			overlap = rLen - startR
 		}
-		if overlap < minOverlapFrames {
+		compared := informative[startQ+overlap] - informative[startQ]
+		if compared < minOverlapFrames {
 			continue
 		}
 
 		bitErrors := 0
 		for i := 0; i < overlap; i++ {
-			bitErrors += bits.OnesCount32(query[startQ+i] ^ ref[startR+i])
+			q := startQ + i
+			if q > 0 && query[q] == query[q-1] {
+				continue
+			}
+			bitErrors += bits.OnesCount32(query[q] ^ ref[startR+i])
 		}
 
-		similarity := 1.0 - float64(bitErrors)/float64(overlap*32)
+		similarity := 1.0 - float64(bitErrors)/float64(compared*32)
 		if similarity > bestSim {
 			bestSim = similarity
 			bestOffset = offset
-			bestOverlap = overlap
+			bestOverlap = compared
 		}
 	}
 

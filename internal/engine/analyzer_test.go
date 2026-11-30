@@ -249,14 +249,17 @@ func TestMultiStore_UnionMarginOutsideTopKReloadAndNoStoreLeak(t *testing.T) {
 	jsonPath := filepath.Join(dir, "main.json")
 	sqlitePath := filepath.Join(dir, "extra.db")
 
-	queryFP := make([]uint32, 16) // all zeros
+	queryFP := make([]uint32, 16) // distinct frames: repeated frames are not compared
+	for i := range queryFP {
+		queryFP[i] = uint32(i) << 16
+	}
 	sameLabelFP2 := make([]uint32, 16)
 	for i := range sameLabelFP2 {
-		sameLabelFP2[i] = 1 // 1 bit diff per frame -> similarity = 1 - 1/32 = 0.9688
+		sameLabelFP2[i] = queryFP[i] ^ 1 // 1 bit diff per frame -> similarity = 1 - 1/32 = 0.9688
 	}
 	otherLabelFP := make([]uint32, 16)
 	for i := range otherLabelFP {
-		otherLabelFP[i] = 0x0f // 4 bits diff per frame = 64/512 = 0.8750
+		otherLabelFP[i] = queryFP[i] ^ 0x0f // 4 bits diff per frame = 64/512 = 0.8750
 	}
 
 	// Seed JSON store ("main") with 2 signatures of label "hit" (one exact, one 1-bit off)

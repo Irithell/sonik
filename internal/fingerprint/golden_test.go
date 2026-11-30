@@ -62,14 +62,17 @@ func TestGoldenMatcher_RegressionFixtures(t *testing.T) {
 }
 
 func TestGoldenMatcher_TwoStoresMarginFromLabelOutsideTopK(t *testing.T) {
-	query := make([]uint32, 16)
+	query := make([]uint32, 16) // distinct frames: repeated frames are not compared
+	for i := range query {
+		query[i] = uint32(i) << 16
+	}
 	sameB := make([]uint32, 16)
 	for i := range sameB {
-		sameB[i] = 1 // similarity = 1 - 1/32 = 0.9688
+		sameB[i] = query[i] ^ 1 // similarity = 1 - 1/32 = 0.9688
 	}
 	otherC := make([]uint32, 16)
 	for i := range otherC {
-		otherC[i] = 0x0f // similarity = 1 - 4/32 = 0.8750
+		otherC[i] = query[i] ^ 0x0f // similarity = 1 - 4/32 = 0.8750
 	}
 
 	entries := []StoreSignature{
