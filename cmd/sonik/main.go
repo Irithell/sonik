@@ -39,7 +39,41 @@ var (
 	version = "dev"
 	commit  = "unknown"
 	builtAt = "unknown"
+	// updateMode "managed" marks a build shipped by a package manager: sonik update must not
+	// replace a binary that the package manager owns. packageManager names it for the hint.
+	updateMode     = ""
+	packageManager = ""
 )
+
+// packageManagerUpgrade maps packageManager to the command that updates sonik.
+var packageManagerUpgrade = map[string]string{
+	"homebrew": "brew upgrade sonik",
+	"scoop":    "scoop update sonik",
+	"winget":   "winget upgrade Irithell.Sonik",
+	"termux":   "pkg upgrade sonik",
+	"aur":      "yay -Syu sonik",
+	"docker":   "docker pull ghcr.io/irithell/sonik",
+}
+
+// updateModeName reports "managed" for package manager builds and "self" otherwise.
+func updateModeName(mode string) string {
+	if mode == "managed" {
+		return "managed"
+	}
+	return "self"
+}
+
+// managedUpdateError returns ERR_UPDATE_MANAGED for package manager builds, or nil when
+// sonik may replace its own binary.
+func managedUpdateError(mode, manager string) error {
+	if updateModeName(mode) != "managed" {
+		return nil
+	}
+	if cmd, ok := packageManagerUpgrade[manager]; ok {
+		return serrors.New(serrors.CodeUpdateManaged, fmt.Sprintf("sonik was installed by %s; update it with: %s", manager, cmd))
+	}
+	return serrors.New(serrors.CodeUpdateManaged, "sonik was installed by a package manager; update it with that package manager (for example: scoop update sonik, or winget upgrade Irithell.Sonik)")
+}
 
 type cliResponse struct {
 	OK       bool             `json:"ok"`
@@ -351,6 +385,7 @@ func inspectDoctor(cfg *config.Config) (map[string]any, error) {
 	}
 	data := map[string]any{
 		"version":        version,
+		"update_mode":    updateModeName(updateMode),
 		"os":             runtime.GOOS,
 		"arch":           runtime.GOARCH,
 		"ffmpeg_found":   ffmpegErr == nil,
@@ -361,6 +396,10 @@ func inspectDoctor(cfg *config.Config) (map[string]any, error) {
 		"store_paths":    storePaths,
 		"store_writable": storeWritable,
 		"stores":         storeChecks,
+	}
+
+	if packageManager != "" {
+		data["package_manager"] = packageManager
 	}
 
 	msg := fmt.Sprintf("doctor check failed: ffmpeg_found=%v fpcalc_found=%v store_writable=%v stores_ok=%v", ffmpegErr == nil, fpcalcErr == nil, storeWritable, storesOK)
@@ -382,6 +421,9 @@ func inspectDoctor(cfg *config.Config) (map[string]any, error) {
 }
 
 func runUpdate(pretty bool) error {
+	if err := managedUpdateError(updateMode, packageManager); err != nil {
+		return err
+	}
 	resolver := buildUpdateResolver()
 	baseClient := newUpdateHTTPClient(resolver)
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoSlug)
@@ -1316,14 +1358,19 @@ func parsePitchShifts(raw string) ([]float64, error) {
 }
 
 func versionPayload() map[string]string {
-	return map[string]string{
-		"version":    version,
-		"commit":     commit,
-		"built_at":   builtAt,
-		"go_version": runtime.Version(),
-		"os":         runtime.GOOS,
-		"arch":       runtime.GOARCH,
+	p := map[string]string{
+		"version":     version,
+		"commit":      commit,
+		"built_at":    builtAt,
+		"go_version":  runtime.Version(),
+		"os":          runtime.GOOS,
+		"arch":        runtime.GOARCH,
+		"update_mode": updateModeName(updateMode),
 	}
+	if packageManager != "" {
+		p["package_manager"] = packageManager
+	}
+	return p
 }
 
 func writeJSON(w io.Writer, v any, pretty bool) {

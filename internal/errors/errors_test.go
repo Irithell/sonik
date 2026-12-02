@@ -22,6 +22,7 @@ func TestAppError_FormattingAllCatalogCodes(t *testing.T) {
 		CodeSignatureNotFound,
 		CodeIDConflict,
 		CodeShuttingDown,
+		CodeUpdateManaged,
 	}
 
 	for _, code := range codes {

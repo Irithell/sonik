@@ -24,6 +24,7 @@ const (
 	CodeSignatureNotFound   Code = "ERR_SIGNATURE_NOT_FOUND"
 	CodeIDConflict          Code = "ERR_ID_CONFLICT"
 	CodeShuttingDown        Code = "ERR_SHUTTING_DOWN"
+	CodeUpdateManaged       Code = "ERR_UPDATE_MANAGED"
 )
 
 // AppError pairs a [Code] with a message and an optional underlying cause.
