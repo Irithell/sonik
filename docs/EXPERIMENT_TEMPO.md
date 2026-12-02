@@ -78,6 +78,22 @@ Setup: the 5 positives are the registered references themselves, time-stretched 
 
 Reading: at every tested ratio all positives stay above the highest negative (0.6523). A cut of 0.85 would miss ratios below 0.90 or above 1.10; a threshold near 0.75 separates both groups at every ratio on this corpus.
 
+### Re-run on `2026-12-02` (v0.2.4 matching, `--min-coverage 0` and `0.7`)
+
+Same corpus and ratios. Since v0.2.4 repeated query frames are not compared, so the negative maximum dropped from 0.6523 to 0.6389. With the default `--min-coverage 0` the positives match the table above within 0.01; `0.7` drops the weakest positive by up to 0.045 but keeps every positive above the highest negative.
+
+| Ratio | Positive min (cov 0) | Positive min (cov 0.7) | Positive p50 | Positive max | Negative max |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.80 | 0.7201 | 0.6853 | 0.8125 | 0.8333 | 0.6389 |
+| 0.85 | 0.7493 | 0.7193 | 0.8618 | 0.8717 | 0.6389 |
+| 0.90 | 0.7945 | 0.7697 | 0.8802 | 0.9007 | 0.6389 |
+| 0.95 | 0.8755 | 0.8646 | 0.9276 | 0.9427 | 0.6389 |
+| 1.00 | 1.0000 | 1.0000 | 1.0000 | 1.0000 | 0.6389 |
+| 1.05 | 0.9014 | 0.8644 | 0.9141 | 0.9387 | 0.6389 |
+| 1.10 | 0.8370 | 0.7931 | 0.8880 | 0.9013 | 0.6389 |
+| 1.15 | 0.7988 | 0.7480 | 0.8693 | 0.8951 | 0.6389 |
+| 1.25 | 0.7599 | 0.7203 | 0.8059 | 0.8239 | 0.6389 |
+
 ## Synthetic Script Validation
 
 > **Note:** The numbers below were measured on synthetic `ffmpeg` frequency-sweep waveforms (`aevalsrc`) strictly to validate `scripts/tempo_experiment.sh` plumbing, JSON formatting, and FFmpeg `atempo` invocations. They are **not** real validation corpus results; run corpus calibration mode against your labeled dataset to determine operational thresholds.

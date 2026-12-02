@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Every match (`top_match`, `matches[]`, and `compare` pairs) has a `coverage` field: the share of the shorter fingerprint, reference or query, that the alignment covers. A low value means the score comes from a small overlap.
+- `--min-coverage` (`SONIK_MIN_COVERAGE`, default 0, disabled) skips alignments whose coverage is below the given value.
+- `register` warns with `WARN_LOW_INFORMATION_REFERENCE` (and `bit_bias`) when the reference is a steady sound, such as constant noise or a sustained tone. Unrelated steady sounds can score above the noise floor against such a reference. Registration still succeeds.
+
 ### Changed
 
 - distinct_label_margin is null when no signature of a different label scored. It used to repeat top_match.similarity, which made a weak match with a single registered label look clearly separated. Consumers that read the field as a number must handle null.

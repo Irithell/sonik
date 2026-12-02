@@ -172,7 +172,7 @@ sonik list     [flags]
 sonik remove   [flags] (--id <id> | --label <name>)
 sonik export   [flags] --out <path> [--out-format auto|json|jsonl|sqlite] [--overwrite]
 sonik import   [flags] --in <path> [--in-format auto|json|jsonl|sqlite] [--on-conflict fail|skip]
-sonik compare   [flags] --a <path> --b <path> [--threshold 0.85] [--min-overlap <n>]
+sonik compare   [flags] --a <path> --b <path> [--threshold 0.85] [--min-overlap <n>] [--min-coverage <0..1>]
 sonik calibrate [flags] --positives <dir> --negatives <dir> [--recursive]
 sonik worker   [flags]
 sonik doctor   [flags]
@@ -199,6 +199,7 @@ Setting `--max-seconds`, `--max-bytes`, `--timeout-ms`, or `--lock-timeout-ms` t
 | `--lock-timeout-ms` | `SONIK_LOCK_TIMEOUT_MS` | 5000 | Max wait for `<store>.lock` during writes; 0 waits indefinitely |
 | `--shutdown-timeout-ms` | `SONIK_SHUTDOWN_TIMEOUT_MS` | 10000 | Worker graceful shutdown timeout in ms after `SIGINT` or `SIGTERM`; 0 waits indefinitely |
 | `--min-overlap` | `SONIK_MIN_OVERLAP_FRAMES` | 8 | Minimum aligned informative Chromaprint frames (frames that differ from the previous frame) required to score a pair; higher values reduce accidental matches on short clips |
+| `--min-coverage` | `SONIK_MIN_COVERAGE` | 0 | Minimum `coverage` in `[0,1]` an alignment needs to be scored (see the match `coverage` field); 0 disables. Raising it discards alignments that overlap only a small part of the shorter fingerprint, at the cost of lower scores on time-stretched copies |
 | `--silence-floor` | `SONIK_SILENCE_FLOOR_DB` | -50 | RMS threshold in dB below which 250 ms windows are ignored when computing `audible_max_jump_db` and `clipped_ratio` |
 | `--top-k` | `SONIK_TOP_K` | 5 | Number of highest-scoring candidates returned in `matches`; useful for inspecting runner-ups, alternative variants, or ambiguous ties |
 | `--id-pattern` | `SONIK_ID_PATTERN` | `{rand}` | Template used by `register` to generate signature `id` values |
@@ -250,6 +251,8 @@ cat ./reference.ogg | ./bin/sonik register --store ./signatures.json --label ale
 `register` fails with `ERR_FINGERPRINT_TOO_SHORT` when the reference yields fewer informative frames than `--min-overlap`. Silence and steady sounds repeat the same frame, so a silent reference is rejected. See [Error Codes](docs/ERROR_CODES.md).
 
 If the newly registered audio has similarity `>= --dup-threshold` (default `0.85`, `0` disables) against an existing signature in the target store (compared only against that store), registration still succeeds with `ok: true` and adds a top-level `warnings` array containing `WARN_POSSIBLE_DUPLICATE` (`signature_id`, `label`, `variant`, `similarity`).
+
+If the reference is a steady sound (constant noise, a hum, a sustained tone), registration still succeeds and `warnings` contains `WARN_LOW_INFORMATION_REFERENCE` with `bit_bias`. Steady sounds give fingerprints whose bits barely change, so other unrelated steady sounds can score above the noise floor against them. `bit_bias` is 0 when every fingerprint bit is on half the time and 0.5 when every bit is fixed; the warning starts at 0.30 (real recordings in the maintainer corpus have a median of 0.18). Prefer a reference with more variation over time, or require a higher similarity for that label.
 
 #### Custom ID Patterns (`--id-pattern`)
 
@@ -395,7 +398,7 @@ Supported extensions under `--store-format auto` are `.jsonl` (`jsonl`), `.db`/`
 ./bin/sonik compare --a ./primary.json --b ./secondary.db [--threshold 0.85] [--min-overlap 8]
 ```
 
-`compare` is read-only and CLI-only (no worker op). It directionally compares each signature in `--a` against its best match in `--b` above `--threshold` (`[0.0, 1.0]`, default `0.85`), returning `compared` counts and sorted `pairs` (`a`, `b`, `similarity`, `offset_frames`, `overlap_frames`). Passing the same path for `--a` and `--b` skips self-pairs (`a.signature_id == b.signature_id`) to detect internal duplicates.
+`compare` is read-only and CLI-only (no worker op). It directionally compares each signature in `--a` against its best match in `--b` above `--threshold` (`[0.0, 1.0]`, default `0.85`), returning `compared` counts and sorted `pairs` (`a`, `b`, `similarity`, `offset_frames`, `overlap_frames`, `coverage`). Passing the same path for `--a` and `--b` skips self-pairs (`a.signature_id == b.signature_id`) to detect internal duplicates.
 
 ### Calibrate Thresholds
 
@@ -472,6 +475,7 @@ Check the fields of an `analyze` response in this order:
 
 4. `signals.distinct_label_margin`: 0.15 or higher means the top label is clearly separated from every other label. Below 0.15 means a different label scored close to the top match; inspect `matches`. `null` means no signature of a different label scored, so the margin cannot confirm the separation: decide by `top_match.similarity` alone, and register references of other labels if you need a margin.
 5. `top_match.overlap_frames`: more overlapping frames give a more reliable score. A value close to `--min-overlap` is less reliable.
+6. `top_match.coverage`: the share of the shorter fingerprint (reference or query) that the alignment covers. 1 means the whole reference was found in the query, or the whole query was found in the reference. A low value means the score comes from a small overlap, often at the edge of the reference, and is less reliable.
 
 Example: the `analyze` response above has `has_sufficient_fingerprint: true`, similarity 0.9457, and `distinct_label_margin` 0.2951, which is a strong and unambiguous match for `alert-sample`.
 
@@ -502,6 +506,7 @@ Example: the `analyze` response above has `has_sufficient_fingerprint: true`, si
 | `similarity` | `float` | Bit-level Hamming similarity in [0.0, 1.0]; 0.55 – 0.68 is noise floor, >= 0.85 is a strong match |
 | `offset_frames` | `int` | Frame shift that produced the best alignment; positive means the query has leading audio before the matched segment, negative means the query starts after the reference start Example: 3 means the query has about 3 frames (about 0.36 s) of audio before the part that matches the start of the reference. |
 | `overlap_frames` | `int` | Number of aligned frames compared at `offset_frames`; repeated query frames (silence, steady sounds) are not compared |
+| `coverage` | `float` | `overlap_frames` divided by the informative frames of the shorter fingerprint (reference or query), in [0.0, 1.0]; 1 means the whole shorter side was aligned |
 
 ### `signals` Fields
 
