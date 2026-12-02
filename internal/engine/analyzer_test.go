@@ -211,7 +211,8 @@ func TestSourceNameFromPath_AndRegisterFromBytes(t *testing.T) {
 }
 
 func TestRegisterWithWarnings_DuplicateDetection(t *testing.T) {
-	sharedFP := []uint32{10, 20, 30, 40, 50, 60, 70, 80, 90, 100}
+	// Multiples of 0x9e3779b9: bits balanced enough not to trigger WARN_LOW_INFORMATION_REFERENCE.
+	sharedFP := []uint32{0x9e3779b9, 0x3c6ef372, 0xdaa66d2b, 0x78dde6e4, 0x1715609d, 0xb54cda56, 0x5384540f, 0xf1bbcdc8, 0x8ff34781, 0x2e2ac13a}
 	unrelatedFP := []uint32{0xaaaaaaaa, 0x55555555, 0xaaaaaaaa, 0x55555555, 0xaaaaaaaa, 0x55555555, 0xaaaaaaaa, 0x55555555, 0xaaaaaaaa, 0x55555555}
 
 	t.Run("variants of same call do not warn each other and duplicate warns while still writing", func(t *testing.T) {
@@ -479,5 +480,52 @@ func TestAnalyze_DistinctLabelMarginJSON(t *testing.T) {
 				t.Fatalf("expected %s in JSON, got %s", tc.want, out)
 			}
 		})
+	}
+}
+
+func TestRegisterWithWarnings_LowInformationReference(t *testing.T) {
+	cases := []struct {
+		name     string
+		fp       []uint32
+		wantWarn bool
+	}{
+		// High bits always off: the fingerprint of a steady sound.
+		{name: "steady sound warns", fp: []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, wantWarn: true},
+		{name: "balanced bits do not warn", fp: []uint32{0x9e3779b9, 0x3c6ef372, 0xdaa66d2b, 0x78dde6e4, 0x1715609d, 0xb54cda56, 0x5384540f, 0xf1bbcdc8, 0x8ff34781, 0x2e2ac13a}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "s.json"))
+			a, err := NewWithExtractor(cfg, &fakeExtractor{fpBytes: tc.fp}, nil)
+			if err != nil {
+				t.Fatalf("NewWithExtractor failed: %v", err)
+			}
+			defer a.Close()
+
+			created, w, err := a.RegisterWithWarnings(context.Background(), AudioSource{Data: []byte("a"), SourceName: "a"}, "ref", RegisterOptions{})
+			if err != nil || len(created) != 1 {
+				t.Fatalf("register must still succeed, got created=%d err=%v", len(created), err)
+			}
+			got := len(w) == 1 && w[0].Code == WarnLowInformationReference && w[0].BitBias >= lowInformationBitBias
+			if got != tc.wantWarn || (!tc.wantWarn && len(w) != 0) {
+				t.Fatalf("wantWarn=%v, got warnings=%+v", tc.wantWarn, w)
+			}
+		})
+	}
+}
+
+func TestMinCoverageValidation(t *testing.T) {
+	for _, v := range []float64{-0.1, 1.1} {
+		cfg := config.Default()
+		cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "s.json"))
+		cfg.MinCoverage = v
+		if _, err := New(cfg, nil); serrors.ExtractCode(err) != serrors.CodeInvalidConfig {
+			t.Fatalf("min coverage %v: expected %s, got %v", v, serrors.CodeInvalidConfig, err)
+		}
+		_, err := CompareStores(CompareOptions{PathA: "a.json", PathB: "b.json", Threshold: 0.5, MinOverlapFrames: 8, MinCoverage: v, Concurrency: 1})
+		if serrors.ExtractCode(err) != serrors.CodeInvalidConfig {
+			t.Fatalf("compare min coverage %v: expected %s, got %v", v, serrors.CodeInvalidConfig, err)
+		}
 	}
 }

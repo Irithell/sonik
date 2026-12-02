@@ -38,7 +38,7 @@ func TestGoldenMatcher_RegressionFixtures(t *testing.T) {
 
 	for _, tc := range fixture.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			res, scored := ScorePair(tc.Query, tc.Signature, tc.MinOverlap)
+			res, scored := ScorePair(tc.Query, tc.Signature, tc.MinOverlap, 0)
 			if scored != tc.ExpectedScored {
 				t.Fatalf("scored=%v, want %v (res=%+v)", scored, tc.ExpectedScored, res)
 			}
@@ -82,7 +82,7 @@ func TestGoldenMatcher_TwoStoresMarginFromLabelOutsideTopK(t *testing.T) {
 	}
 
 	// topK=2 holds both "target" entries from store-a; "other" in store-b is #3 outside topK.
-	matches, margin := RankStoreSignatures(query, entries, 8, 2)
+	matches, margin := RankStoreSignatures(query, entries, 8, 0, 2)
 	if len(matches) != 2 {
 		t.Fatalf("expected 2 matches, got %d", len(matches))
 	}
