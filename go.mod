@@ -2,7 +2,10 @@ module github.com/Irithell/sonik
 
 go 1.23
 
-require golang.org/x/sys v0.28.0
+require (
+	golang.org/x/sys v0.28.0
+	modernc.org/sqlite v1.34.5
+)
 
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect
@@ -13,5 +16,4 @@ require (
 	modernc.org/libc v1.55.3 // indirect
 	modernc.org/mathutil v1.6.0 // indirect
 	modernc.org/memory v1.8.0 // indirect
-	modernc.org/sqlite v1.34.5 // indirect
 )
