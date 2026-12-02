@@ -127,6 +127,8 @@ curl -fsSL https://github.com/Irithell/sonik/releases/latest/download/install.sh
 
 The installer detects your OS and architecture, verifies the SHA-256 checksum, renames the binary to `sonik`, and installs it into `$PREFIX/bin`, `/usr/local/bin`, or `~/.local/bin`.
 
+> **Package manager builds:** builds shipped by Homebrew, Scoop, winget, the TUR, or the AUR refuse `sonik update` with `ERR_UPDATE_MANAGED` and name the command of that package manager (for example `brew upgrade sonik`), so the package manager stays in charge of the binary. `sonik version` and `sonik doctor` report `update_mode` (`self` or `managed`) and, for managed builds, `package_manager`.
+
 > **Self-update DNS & TLS on Android / Termux:** On systems where `/etc/resolv.conf` does not exist or is unreadable, `sonik update` falls back to `$PREFIX/etc/resolv.conf` or, if absent, to `1.1.1.1` and `8.8.8.8`. Set `SONIK_DNS` (comma-separated `host[:port]`) to select DNS servers when the fallback resolver is active (`SONIK_DNS` has no effect when `/etc/resolv.conf` is present and readable). Go's standard `SSL_CERT_FILE` and `SSL_CERT_DIR` environment variables are honored on the first TLS attempt; if system CA roots are not found at standard Linux paths, `sonik update` falls back once to `$PREFIX/etc/tls/cert.pem` or `/system/etc/security/cacerts` (or you can run `SSL_CERT_FILE=$PREFIX/etc/tls/cert.pem sonik update`).
 
 ### Build
@@ -440,6 +442,8 @@ See [Architecture and Protocol](docs/ARCHITECTURE.md#worker-protocol-sonik-worke
 | `writable` | `true` when the store's parent directory exists and a temporary probe file can be written and removed; `false` otherwise |
 | `schema_version` | Schema integer (`1` or `2` for non-empty `json`, `2` for `sqlite`); omitted when missing, empty JSON, or `jsonl` |
 | `signatures` | Count of decoded signatures (`0` when missing, empty, or unreadable) |
+
+The top level of `data` also reports `update_mode` (`self`, or `managed` for package manager builds) and `package_manager` (omitted when empty).
 
 A missing store file (`exists: false`, `readable: false`, `signatures: 0`) does **not** return an error as long as `ffmpeg`, `fpcalc`, and its parent directory (`writable: true`) are healthy.
 
