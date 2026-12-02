@@ -189,3 +189,84 @@ func TestRankMatches_DistinctLabelMarginNilWithoutCompetingLabel(t *testing.T) {
 		})
 	}
 }
+
+func distinctFrames(rng *rand.Rand, n int) []uint32 {
+	fp := make([]uint32, n)
+	for i := range fp {
+		fp[i] = rng.Uint32()
+	}
+	return fp
+}
+
+func TestComputeSlidingSimilarity_Coverage(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	ref := distinctFrames(rng, 20)
+
+	long := append(append(distinctFrames(rng, 15), ref...), distinctFrames(rng, 15)...)
+	excerpt := append([]uint32(nil), ref[5:15]...)
+
+	cases := []struct {
+		name  string
+		query []uint32
+		ref   []uint32
+	}{
+		{name: "short reference inside long query", query: long, ref: ref},
+		{name: "short query inside long reference", query: excerpt, ref: ref},
+		{name: "same length", query: ref, ref: ref},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, ok := ComputeSlidingSimilarity(tc.query, tc.ref, 8, 0.7)
+			if !ok || res.Similarity != 1 || res.Coverage != 1 {
+				t.Fatalf("expected similarity 1 and coverage 1, got ok=%v %+v", ok, res)
+			}
+		})
+	}
+}
+
+func TestComputeSlidingSimilarity_MinCoverageSkipsEdgeAlignment(t *testing.T) {
+	rng := rand.New(rand.NewSource(11))
+	ref := distinctFrames(rng, 20)
+	// The query ends with the first 8 reference frames: the only exact alignment covers
+	// 8 of the 20 frames of the shorter fingerprint (coverage 0.4).
+	query := append(distinctFrames(rng, 22), ref[:8]...)
+
+	res, ok := ComputeSlidingSimilarity(query, ref, 8, 0)
+	if !ok || res.Similarity != 1 || res.OverlapFrames != 8 || res.Coverage != 0.4 {
+		t.Fatalf("min coverage 0: expected the edge alignment (similarity 1, overlap 8, coverage 0.4), got ok=%v %+v", ok, res)
+	}
+
+	res, ok = ComputeSlidingSimilarity(query, ref, 8, 0.5)
+	if !ok {
+		t.Fatal("min coverage 0.5: expected another alignment to be scored")
+	}
+	if res.Similarity >= 0.9 || res.Coverage < 0.5 || res.OverlapFrames < 10 {
+		t.Fatalf("min coverage 0.5: expected the edge alignment to be skipped, got %+v", res)
+	}
+
+	if _, ok := ComputeSlidingSimilarity(ref[:9], ref, 8, 1.1); ok {
+		t.Fatal("coverage above 1 can never be met: expected no alignment")
+	}
+}
+
+func TestBitBias(t *testing.T) {
+	alternating := []uint32{0xaaaaaaaa, 0x55555555, 0xaaaaaaaa, 0x55555555}
+	if got := BitBias(alternating); got != 0 {
+		t.Fatalf("every bit on in half the frames: expected 0, got %v", got)
+	}
+
+	// Small values: the high 28 bits are always off, as with a steady sound.
+	steady := []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	if got := BitBias(steady); got < 0.4 {
+		t.Fatalf("mostly fixed bits: expected a bias of at least 0.4, got %v", got)
+	}
+
+	// Repeated frames are ignored, like in matching.
+	if a, b := BitBias([]uint32{0xaaaaaaaa, 0x55555555}), BitBias([]uint32{0xaaaaaaaa, 0xaaaaaaaa, 0xaaaaaaaa, 0x55555555}); a != b {
+		t.Fatalf("repeated frames changed the bias: %v vs %v", a, b)
+	}
+
+	if got := BitBias(nil); got != 0 {
+		t.Fatalf("empty fingerprint: expected 0, got %v", got)
+	}
+}
