@@ -211,7 +211,8 @@ func TestSourceNameFromPath_AndRegisterFromBytes(t *testing.T) {
 }
 
 func TestRegisterWithWarnings_DuplicateDetection(t *testing.T) {
-	sharedFP := []uint32{10, 20, 30, 40, 50, 60, 70, 80, 90, 100}
+	// Multiples of 0x9e3779b9: bits balanced enough not to trigger WARN_LOW_INFORMATION_REFERENCE.
+	sharedFP := []uint32{0x9e3779b9, 0x3c6ef372, 0xdaa66d2b, 0x78dde6e4, 0x1715609d, 0xb54cda56, 0x5384540f, 0xf1bbcdc8, 0x8ff34781, 0x2e2ac13a}
 	unrelatedFP := []uint32{0xaaaaaaaa, 0x55555555, 0xaaaaaaaa, 0x55555555, 0xaaaaaaaa, 0x55555555, 0xaaaaaaaa, 0x55555555, 0xaaaaaaaa, 0x55555555}
 
 	t.Run("variants of same call do not warn each other and duplicate warns while still writing", func(t *testing.T) {

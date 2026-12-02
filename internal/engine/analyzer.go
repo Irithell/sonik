@@ -75,6 +75,16 @@ func SourceNameFromPath(filePath string) string {
 // WarnPossibleDuplicate is emitted when a newly registered reference closely matches an existing signature.
 const WarnPossibleDuplicate = "WARN_POSSIBLE_DUPLICATE"
 
+// WarnLowInformationReference is emitted when a newly registered reference is a steady sound
+// (noise, a constant tone) whose fingerprint bits barely change, so unrelated steady sounds can
+// score above the noise floor against it.
+const WarnLowInformationReference = "WARN_LOW_INFORMATION_REFERENCE"
+
+// lowInformationBitBias is the [fingerprint.BitBias] at which register warns. Measured on the
+// maintainer corpus: real recordings have a median of 0.18 and p90 of 0.25; steady synthetic
+// noise and noise plus tone give 0.27 to 0.43.
+const lowInformationBitBias = 0.30
+
 // Warning represents a non-fatal advisory attached to a successful operation response.
 type Warning struct {
 	Code        string  `json:"code"`
@@ -82,6 +92,7 @@ type Warning struct {
 	Label       string  `json:"label,omitempty"`
 	Variant     string  `json:"variant,omitempty"`
 	Similarity  float64 `json:"similarity,omitempty"`
+	BitBias     float64 `json:"bit_bias,omitempty"`
 }
 
 // RegisterOptions configures pitch variants, ID pattern, and metadata for [Analyzer.Register].
@@ -396,6 +407,9 @@ func (a *Analyzer) registerInto(
 	if err != nil {
 		return nil, nil, err
 	}
+	if bias := fingerprint.BitBias(base.Fingerprint); bias >= lowInformationBitBias {
+		warnings = append(warnings, Warning{Code: WarnLowInformationReference, BitBias: bias})
+	}
 
 	if err := a.assignIDsAndPersist(target, tmpl, src.SourceName, regTime, created); err != nil {
 		return nil, nil, err
@@ -426,7 +440,7 @@ func (a *Analyzer) detectDuplicateWarnings(target namedStore, pending []fingerpr
 		return nil, nil
 	}
 
-	matches, _ := fingerprint.RankMatches(probe.Fingerprint, existing, a.cfg.MinOverlapFrames, 1)
+	matches, _ := fingerprint.RankMatches(probe.Fingerprint, existing, a.cfg.MinOverlapFrames, a.cfg.MinCoverage, 1)
 	if len(matches) == 0 || matches[0].Similarity < a.cfg.DupThreshold {
 		return nil, nil
 	}
@@ -860,6 +874,7 @@ func (a *Analyzer) scoreFeatures(features audio.Features, topK int, selected []n
 			features.Fingerprint,
 			allEntries,
 			a.cfg.MinOverlapFrames,
+			a.cfg.MinCoverage,
 			topK,
 		)
 	}

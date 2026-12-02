@@ -178,6 +178,7 @@ COMMON FLAGS:
     --max-bytes <bytes>     Max input size in bytes, 0 for unlimited (default: 26214400)
     --timeout-ms <ms>       Subprocess timeout in ms, 0 for unlimited (default: 15000)
     --min-overlap <frames>  Minimum overlapping Chromaprint frames (default: 8)
+    --min-coverage <0..1>   Minimum share of the shorter fingerprint an alignment must cover, 0 disables (default: 0)
     --silence-floor <dB>    Silence floor in dB for jump calculation (default: -50)
     --top-k <n>             Max ranked matches returned (default: 5)
     --id-pattern <pattern>  Custom ID template for register (default: {rand})
@@ -247,6 +248,7 @@ func bindCommonFlags(fs *flag.FlagSet, cfg *config.Config) {
 	fs.Float64Var(&cfg.MaxAnalyzeSeconds, "max-seconds", cfg.MaxAnalyzeSeconds, "maximum seconds to decode per audio (0 for unlimited)")
 	fs.Int64Var(&cfg.MaxInputBytes, "max-bytes", cfg.MaxInputBytes, "maximum input size in bytes (0 for unlimited)")
 	fs.IntVar(&cfg.MinOverlapFrames, "min-overlap", cfg.MinOverlapFrames, "minimum overlapping fingerprint frames")
+	fs.Float64Var(&cfg.MinCoverage, "min-coverage", cfg.MinCoverage, "minimum share of the shorter fingerprint an alignment must cover (0 disables)")
 	fs.Float64Var(&cfg.SilenceFloorDB, "silence-floor", cfg.SilenceFloorDB, "silence floor threshold in dB")
 	fs.Var((*msDurationValue)(&cfg.ProcessTimeout), "timeout-ms", "subprocess timeout in milliseconds (0 for unlimited)")
 	fs.Var((*msDurationValue)(&cfg.LockTimeout), "lock-timeout-ms", "store file lock timeout in milliseconds (0 to wait indefinitely)")
@@ -838,6 +840,7 @@ func runCompare(cfg *config.Config, args []string) error {
 		PathB:            pathB,
 		Threshold:        threshold,
 		MinOverlapFrames: cfg.MinOverlapFrames,
+		MinCoverage:      cfg.MinCoverage,
 		Concurrency:      cfg.MaxConcurrency,
 	})
 }

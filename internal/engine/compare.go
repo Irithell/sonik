@@ -27,6 +27,7 @@ type ComparePair struct {
 	Similarity    float64     `json:"similarity"`
 	OffsetFrames  int         `json:"offset_frames"`
 	OverlapFrames int         `json:"overlap_frames"`
+	Coverage      float64     `json:"coverage"`
 }
 
 // CompareCounts summarizes the number of signatures inspected in each input store.
@@ -48,6 +49,7 @@ type CompareOptions struct {
 	PathB            string
 	Threshold        float64
 	MinOverlapFrames int
+	MinCoverage      float64
 	Concurrency      int
 }
 
@@ -61,6 +63,9 @@ func CompareStores(opts CompareOptions) (CompareResult, error) {
 	}
 	if opts.MinOverlapFrames < 1 {
 		return CompareResult{}, serrors.New(serrors.CodeInvalidConfig, "min_overlap must be >= 1")
+	}
+	if opts.MinCoverage < 0 || opts.MinCoverage > 1 {
+		return CompareResult{}, serrors.New(serrors.CodeInvalidConfig, "min_coverage must be between 0 and 1")
 	}
 
 	sigsA, err := store.ReadOnlySignatures(opts.PathA, store.FormatAuto)
@@ -118,7 +123,7 @@ func CompareStores(opts CompareOptions) (CompareResult, error) {
 					if sameStore && sigA.ID == sigB.ID {
 						continue
 					}
-					res, ok := fingerprint.ScorePair(sigA.Fingerprint, sigB.Fingerprint, opts.MinOverlapFrames)
+					res, ok := fingerprint.ScorePair(sigA.Fingerprint, sigB.Fingerprint, opts.MinOverlapFrames, opts.MinCoverage)
 					if !ok {
 						continue
 					}
@@ -148,6 +153,7 @@ func CompareStores(opts CompareOptions) (CompareResult, error) {
 						Similarity:    bestRes.Similarity,
 						OffsetFrames:  bestRes.OffsetFrames,
 						OverlapFrames: bestRes.OverlapFrames,
+						Coverage:      bestRes.Coverage,
 					}
 				}
 			}

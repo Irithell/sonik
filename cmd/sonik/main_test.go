@@ -24,26 +24,32 @@ import (
 	"github.com/Irithell/sonik/internal/store"
 )
 
+// workerFakeFP has balanced bits, like real audio, so register does not add
+// WARN_LOW_INFORMATION_REFERENCE to responses that tests expect without warnings.
+var workerFakeFP = []uint32{0x9e3779b9, 0x3c6ef372, 0xdaa66d2b, 0x78dde6e4, 0x1715609d, 0xb54cda56, 0x5384540f, 0xf1bbcdc8, 0x8ff34781, 0x2e2ac13a}
+
 type workerFakeExtractor struct{}
 
 func (w *workerFakeExtractor) ExtractFromFile(_ context.Context, _ string) (audio.Features, error) {
 	return audio.Features{
-		Fingerprint: []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
+		Fingerprint: workerFakeFP,
 	}, nil
 }
 
 func (w *workerFakeExtractor) ExtractFromBytes(_ context.Context, _ []byte) (audio.Features, error) {
 	return audio.Features{
-		Fingerprint: []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
+		Fingerprint: workerFakeFP,
 	}, nil
 }
 
 func (w *workerFakeExtractor) ExtractPitchShiftedFromFile(_ context.Context, _ string, _ float64) ([]uint32, error) {
-	return []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, nil
+	return workerFakeFP, nil
 }
 
 func (w *workerFakeExtractor) ExtractPitchShiftedFromBytes(_ context.Context, _ []byte, semitones float64) ([]uint32, error) {
-	return []uint32{uint32(int(semitones) + 10), 2, 3, 4, 5, 6, 7, 8, 9, 10}, nil
+	fp := append([]uint32(nil), workerFakeFP...)
+	fp[0] ^= uint32(int(semitones) + 10)
+	return fp, nil
 }
 
 func TestWorkerLoop_ProtocolAndConcurrency(t *testing.T) {

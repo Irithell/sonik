@@ -26,6 +26,7 @@ type Match struct {
 	Similarity    float64 `json:"similarity"`
 	OffsetFrames  int     `json:"offset_frames"`
 	OverlapFrames int     `json:"overlap_frames"`
+	Coverage      float64 `json:"coverage"`
 }
 
 // SlidingResult holds the highest-scoring offset alignment for a signature pair.
@@ -33,6 +34,7 @@ type SlidingResult struct {
 	Similarity    float64
 	OffsetFrames  int
 	OverlapFrames int
+	Coverage      float64
 }
 
 // StoreSignature associates a [Signature] with its source store name without mutating [Signature].
@@ -48,9 +50,9 @@ type StoreMatch struct {
 }
 
 // ScorePair returns the maximum bit-level Hamming similarity between query and ref
-// across all offsets with at least minOverlapFrames overlapping frames.
-func ScorePair(query []uint32, ref []uint32, minOverlapFrames int) (SlidingResult, bool) {
-	return ComputeSlidingSimilarity(query, ref, minOverlapFrames)
+// across all offsets that satisfy minOverlapFrames and minCoverage (see [ComputeSlidingSimilarity]).
+func ScorePair(query []uint32, ref []uint32, minOverlapFrames int, minCoverage float64) (SlidingResult, bool) {
+	return ComputeSlidingSimilarity(query, ref, minOverlapFrames, minCoverage)
 }
 
 // InformativeFrames counts frames that differ from the previous frame.
@@ -66,10 +68,41 @@ func InformativeFrames(fp []uint32) int {
 	return n
 }
 
+// BitBias returns how far the 32 fingerprint bits are from being on half the time,
+// averaged over the bits and over the informative frames: 0 when every bit is on in
+// half of the frames, 0.5 when every bit is fixed. Steady noise or tones give high
+// values, and two such fingerprints agree on most bits even when the sounds differ.
+func BitBias(fp []uint32) float64 {
+	ones := [32]int{}
+	n := 0
+	for i, v := range fp {
+		if i > 0 && v == fp[i-1] {
+			continue
+		}
+		n++
+		for b := range ones {
+			ones[b] += int(v >> b & 1)
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	sum := 0.0
+	for _, c := range ones {
+		sum += math.Abs(float64(c)/float64(n) - 0.5)
+	}
+	return math.Round(sum/32*10000) / 10000
+}
+
 // ComputeSlidingSimilarity computes the maximum bit-level Hamming similarity
 // between query and ref across all offsets with at least minOverlapFrames overlapping
 // informative query frames (see [InformativeFrames]); repeated query frames are skipped.
-func ComputeSlidingSimilarity(query []uint32, ref []uint32, minOverlapFrames int) (SlidingResult, bool) {
+//
+// Coverage is the compared frame count divided by the smaller of the informative frame
+// counts of query and ref, so a short excerpt of a long reference and a whole reference
+// inside a long query both reach 1. With minCoverage > 0, offsets whose coverage is below
+// minCoverage are skipped; minCoverage 0 keeps every offset allowed by minOverlapFrames.
+func ComputeSlidingSimilarity(query []uint32, ref []uint32, minOverlapFrames int, minCoverage float64) (SlidingResult, bool) {
 	qLen := len(query)
 	rLen := len(ref)
 
@@ -87,6 +120,12 @@ func ComputeSlidingSimilarity(query []uint32, ref []uint32, minOverlapFrames int
 	}
 	if informative[qLen] < minOverlapFrames {
 		return SlidingResult{}, false
+	}
+
+	coverageBase := min(InformativeFrames(ref), informative[qLen])
+	required := minOverlapFrames
+	if minCoverage > 0 {
+		required = max(required, int(math.Ceil(minCoverage*float64(coverageBase))))
 	}
 
 	bestSim := -1.0
@@ -110,7 +149,7 @@ func ComputeSlidingSimilarity(query []uint32, ref []uint32, minOverlapFrames int
 			overlap = rLen - startR
 		}
 		compared := informative[startQ+overlap] - informative[startQ]
-		if compared < minOverlapFrames {
+		if compared < required {
 			continue
 		}
 
@@ -135,22 +174,28 @@ func ComputeSlidingSimilarity(query []uint32, ref []uint32, minOverlapFrames int
 		return SlidingResult{}, false
 	}
 
+	coverage := 1.0
+	if bestOverlap < coverageBase {
+		coverage = math.Round(float64(bestOverlap)/float64(coverageBase)*10000) / 10000
+	}
+
 	return SlidingResult{
 		Similarity:    math.Round(bestSim*10000) / 10000,
 		OffsetFrames:  bestOffset,
 		OverlapFrames: bestOverlap,
+		Coverage:      coverage,
 	}, true
 }
 
 // RankMatches returns up to topK [Match] entries sorted by descending similarity
 // and the similarity margin between the top match and the highest-scoring match of a distinct label,
 // or nil when no signature of a different label scored.
-func RankMatches(query []uint32, signatures []Signature, minOverlapFrames int, topK int) ([]Match, *float64) {
+func RankMatches(query []uint32, signatures []Signature, minOverlapFrames int, minCoverage float64, topK int) ([]Match, *float64) {
 	wrapped := make([]StoreSignature, len(signatures))
 	for i, s := range signatures {
 		wrapped[i] = StoreSignature{Signature: s}
 	}
-	storeMatches, distinctMargin := RankStoreSignatures(query, wrapped, minOverlapFrames, topK)
+	storeMatches, distinctMargin := RankStoreSignatures(query, wrapped, minOverlapFrames, minCoverage, topK)
 	out := make([]Match, len(storeMatches))
 	for i, m := range storeMatches {
 		out[i] = m.Match
@@ -159,10 +204,10 @@ func RankMatches(query []uint32, signatures []Signature, minOverlapFrames int, t
 }
 
 // ScoreAllStoreSignatures computes sliding similarity for all entries before ranking or top-K truncation.
-func ScoreAllStoreSignatures(query []uint32, entries []StoreSignature, minOverlapFrames int) []StoreMatch {
+func ScoreAllStoreSignatures(query []uint32, entries []StoreSignature, minOverlapFrames int, minCoverage float64) []StoreMatch {
 	all := make([]StoreMatch, 0, len(entries))
 	for _, entry := range entries {
-		res, ok := ScorePair(query, entry.Signature.Fingerprint, minOverlapFrames)
+		res, ok := ScorePair(query, entry.Signature.Fingerprint, minOverlapFrames, minCoverage)
 		if !ok {
 			continue
 		}
@@ -175,6 +220,7 @@ func ScoreAllStoreSignatures(query []uint32, entries []StoreSignature, minOverla
 				Similarity:    res.Similarity,
 				OffsetFrames:  res.OffsetFrames,
 				OverlapFrames: res.OverlapFrames,
+				Coverage:      res.Coverage,
 			},
 		})
 	}
@@ -184,12 +230,12 @@ func ScoreAllStoreSignatures(query []uint32, entries []StoreSignature, minOverla
 // RankStoreSignatures scores every entry across all stores, computes distinct_label_margin over the
 // full merged score list before truncation, and returns up to topK matches. The margin is nil when no
 // signature of a different label scored.
-func RankStoreSignatures(query []uint32, entries []StoreSignature, minOverlapFrames int, topK int) ([]StoreMatch, *float64) {
+func RankStoreSignatures(query []uint32, entries []StoreSignature, minOverlapFrames int, minCoverage float64, topK int) ([]StoreMatch, *float64) {
 	if topK < 1 {
 		topK = 1
 	}
 
-	all := ScoreAllStoreSignatures(query, entries, minOverlapFrames)
+	all := ScoreAllStoreSignatures(query, entries, minOverlapFrames, minCoverage)
 
 	sort.SliceStable(all, func(i, j int) bool {
 		if all[i].Similarity != all[j].Similarity {

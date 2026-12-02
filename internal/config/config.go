@@ -91,6 +91,7 @@ type Config struct {
 	ShutdownTimeout   time.Duration
 	MaxInputBytes     int64
 	MinOverlapFrames  int
+	MinCoverage       float64
 	SilenceFloorDB    float64
 	TopK              int
 	IDPattern         string
@@ -121,6 +122,7 @@ func Default() Config {
 		ShutdownTimeout:   time.Duration(envIntOrDefault("SONIK_SHUTDOWN_TIMEOUT_MS", 10000)) * time.Millisecond,
 		MaxInputBytes:     envInt64OrDefault("SONIK_MAX_INPUT_BYTES", 25*1024*1024),
 		MinOverlapFrames:  envIntOrDefault("SONIK_MIN_OVERLAP_FRAMES", 8),
+		MinCoverage:       envFloatOrDefault("SONIK_MIN_COVERAGE", 0),
 		SilenceFloorDB:    envFloatOrDefault("SONIK_SILENCE_FLOOR_DB", -50),
 		TopK:              envIntOrDefault("SONIK_TOP_K", 5),
 		IDPattern:         envOrDefault("SONIK_ID_PATTERN", "{rand}"),
@@ -195,6 +197,9 @@ func (c Config) Validate() error {
 	}
 	if c.MinOverlapFrames < 1 {
 		return fmt.Errorf("min_overlap_frames must be >= 1")
+	}
+	if c.MinCoverage < 0 || c.MinCoverage > 1 {
+		return fmt.Errorf("min_coverage must be between 0 and 1")
 	}
 	if c.TopK < 1 {
 		return fmt.Errorf("top_k must be >= 1")
