@@ -416,3 +416,68 @@ func TestMultiStore_UnionMarginOutsideTopKReloadAndNoStoreLeak(t *testing.T) {
 		t.Fatalf("Register output must not contain store field: %s", regOut)
 	}
 }
+
+func TestAnalyze_DistinctLabelMarginJSON(t *testing.T) {
+	queryFP := []uint32{11, 22, 33, 44, 55, 66, 77, 88, 99, 110, 121, 132}
+	otherFP := make([]uint32, len(queryFP))
+	for i, v := range queryFP {
+		otherFP[i] = v ^ 0xffff
+	}
+
+	cases := []struct {
+		name string
+		sigs []fingerprint.Signature
+		want string
+	}{
+		{
+			name: "single label",
+			sigs: []fingerprint.Signature{
+				{ID: "hit-1", Label: "hit", Variant: "original", CreatedAt: "2026-12-02T00:00:00Z", Fingerprint: queryFP},
+				{ID: "hit-2", Label: "hit", Variant: "pitch:+2", CreatedAt: "2026-12-02T00:00:00Z", Fingerprint: otherFP},
+			},
+			want: `"distinct_label_margin":null`,
+		},
+		{
+			name: "two labels",
+			sigs: []fingerprint.Signature{
+				{ID: "hit-1", Label: "hit", Variant: "original", CreatedAt: "2026-12-02T00:00:00Z", Fingerprint: queryFP},
+				{ID: "other-1", Label: "other", Variant: "original", CreatedAt: "2026-12-02T00:00:00Z", Fingerprint: otherFP},
+			},
+			want: `"distinct_label_margin":0.3665`, // 1.0 - 0.6335 (best "other" alignment)
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			storePath := filepath.Join(t.TempDir(), "s.json")
+			s, err := store.NewWithOptionsAndFormat(storePath, store.FormatJSON, time.Second)
+			if err != nil {
+				t.Fatalf("open store failed: %v", err)
+			}
+			if err := s.AddBatch(tc.sigs); err != nil {
+				t.Fatalf("seed store failed: %v", err)
+			}
+			_ = s.Close()
+
+			cfg := config.Default()
+			cfg.Stores = []config.StoreSpec{{Name: "main", Path: storePath}}
+			a, err := NewWithExtractor(cfg, &fakeExtractor{fpBytes: queryFP}, nil)
+			if err != nil {
+				t.Fatalf("NewWithExtractor failed: %v", err)
+			}
+			defer a.Close()
+
+			res, err := a.AnalyzeBytes(context.Background(), []byte("q"), 5)
+			if err != nil {
+				t.Fatalf("AnalyzeBytes failed: %v", err)
+			}
+			out, err := json.Marshal(res)
+			if err != nil {
+				t.Fatalf("marshal failed: %v", err)
+			}
+			if !strings.Contains(string(out), tc.want) {
+				t.Fatalf("expected %s in JSON, got %s", tc.want, out)
+			}
+		})
+	}
+}
