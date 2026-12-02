@@ -1758,3 +1758,81 @@ func TestCalibrateCLI_ValidationFlags(t *testing.T) {
 		t.Fatalf("expected ERR_INVALID_REQUEST for unknown calibrate flag, got %v", err)
 	}
 }
+
+func setBuildUpdateVars(t *testing.T, mode, manager string) {
+	t.Helper()
+	prevMode, prevManager := updateMode, packageManager
+	updateMode, packageManager = mode, manager
+	t.Cleanup(func() { updateMode, packageManager = prevMode, prevManager })
+}
+
+func TestManagedUpdateError(t *testing.T) {
+	cases := []struct {
+		mode, manager string
+		wantErr       bool
+		wantHint      string
+	}{
+		{mode: "", manager: "", wantErr: false},
+		{mode: "self", manager: "homebrew", wantErr: false},
+		{mode: "Managed", manager: "homebrew", wantErr: false},
+		{mode: "managed", manager: "homebrew", wantErr: true, wantHint: "brew upgrade sonik"},
+		{mode: "managed", manager: "scoop", wantErr: true, wantHint: "scoop update sonik"},
+		{mode: "managed", manager: "winget", wantErr: true, wantHint: "winget upgrade Irithell.Sonik"},
+		{mode: "managed", manager: "termux", wantErr: true, wantHint: "pkg upgrade sonik"},
+		{mode: "managed", manager: "aur", wantErr: true, wantHint: "yay -Syu sonik"},
+		{mode: "managed", manager: "docker", wantErr: true, wantHint: "docker pull ghcr.io/irithell/sonik"},
+		{mode: "managed", manager: "", wantErr: true, wantHint: "scoop update sonik, or winget upgrade Irithell.Sonik"},
+		{mode: "managed", manager: "unknown-pm", wantErr: true, wantHint: "update it with that package manager"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.mode+"/"+tc.manager, func(t *testing.T) {
+			err := managedUpdateError(tc.mode, tc.manager)
+			if !tc.wantErr {
+				if err != nil {
+					t.Fatalf("expected self-update to be allowed, got %v", err)
+				}
+				return
+			}
+			if serrors.ExtractCode(err) != serrors.CodeUpdateManaged || !strings.Contains(err.Error(), tc.wantHint) {
+				t.Fatalf("expected %s with hint %q, got %v", serrors.CodeUpdateManaged, tc.wantHint, err)
+			}
+		})
+	}
+}
+
+func TestRunUpdate_ManagedBuildRefusesBeforeNetwork(t *testing.T) {
+	setBuildUpdateVars(t, "managed", "homebrew")
+	// Any network attempt would fail here: no proxy is reachable at this address.
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	t.Setenv("SONIK_DNS", "127.0.0.1:1")
+
+	err := runUpdate(false)
+	if serrors.ExtractCode(err) != serrors.CodeUpdateManaged {
+		t.Fatalf("expected %s before any request, got %v", serrors.CodeUpdateManaged, err)
+	}
+}
+
+func TestVersionAndDoctor_UpdateModeFields(t *testing.T) {
+	setBuildUpdateVars(t, "", "")
+	p := versionPayload()
+	if p["update_mode"] != "self" {
+		t.Fatalf("expected update_mode self, got %q", p["update_mode"])
+	}
+	if _, ok := p["package_manager"]; ok {
+		t.Fatalf("expected package_manager omitted, got %v", p)
+	}
+
+	setBuildUpdateVars(t, "managed", "termux")
+	p = versionPayload()
+	if p["update_mode"] != "managed" || p["package_manager"] != "termux" {
+		t.Fatalf("expected managed/termux, got %v", p)
+	}
+
+	cfg := config.Default()
+	cfg.Stores = config.SingleStore(filepath.Join(t.TempDir(), "s.json"))
+	data, _ := inspectDoctor(&cfg)
+	if data["update_mode"] != "managed" || data["package_manager"] != "termux" {
+		t.Fatalf("expected doctor to report managed/termux, got update_mode=%v package_manager=%v", data["update_mode"], data["package_manager"])
+	}
+}
