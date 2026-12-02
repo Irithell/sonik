@@ -1,0 +1,134 @@
+name: Packages
+
+# Updates the Homebrew tap, the Scoop bucket and the winget manifest for a release.
+# Called by release.yml after a stable release; can also be run by hand (workflow_dispatch),
+# with dry_run to see the changes without pushing anything.
+#
+# Secrets (repository secrets of Irithell/sonik):
+#   PACKAGES_TOKEN  fine-grained PAT, Contents: read and write, only on
+#                   Irithell/homebrew-sonik and Irithell/scoop-sonik.
+#   WINGET_TOKEN    classic PAT with public_repo (needed to open the PR in
+#                   microsoft/winget-pkgs from the Irithell/winget-pkgs fork). Used only by the winget job.
+# TUR updates itself (TERMUX_PKG_AUTO_UPDATE in tur/sonik/build.sh).
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      dry_run:
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      PACKAGES_TOKEN:
+        required: true
+      WINGET_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (vX.Y.Z)
+        required: true
+        type: string
+      dry_run:
+        description: Show the changes without pushing or opening PRs
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag }}
+  DRY_RUN: ${{ inputs.dry_run }}
+  REPO: Irithell/sonik
+  GIT_NAME: github-actions[bot]
+  GIT_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+
+jobs:
+  homebrew:
+    if: ${{ !contains(inputs.tag, '-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Irithell/homebrew-sonik
+          token: ${{ secrets.PACKAGES_TOKEN }}
+          path: tap
+
+      - name: Bump formula
+        working-directory: tap
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          URL="https://github.com/${REPO}/archive/refs/tags/${TAG}.tar.gz"
+          SHA="$(curl -fsSL "$URL" | sha256sum | cut -d' ' -f1)"
+          # The formula builds from source, so the managed flag lives in its own ldflags.
+          grep -q 'main.updateMode=managed' Formula/sonik.rb \
+            || { echo "::error::Formula/sonik.rb is missing -X main.updateMode=managed"; exit 1; }
+          sed -i -E "s|^  url \".*\"|  url \"${URL}\"|; s|^  sha256 \".*\"|  sha256 \"${SHA}\"|" Formula/sonik.rb
+          if git diff --quiet; then echo "Formula already at ${VERSION}"; exit 0; fi
+          git diff
+          if [ "$DRY_RUN" = "true" ]; then echo "dry run: not pushing"; exit 0; fi
+          git -c user.name="$GIT_NAME" -c user.email="$GIT_EMAIL" commit -am "sonik ${VERSION}"
+          git push
+          # The push runs the tap's own test.yml (brew install/test/audit on macOS and Linux).
+
+  scoop:
+    if: ${{ !contains(inputs.tag, '-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Irithell/scoop-sonik
+          token: ${{ secrets.PACKAGES_TOKEN }}
+          path: bucket
+
+      - name: Bump manifest
+        working-directory: bucket
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          ASSET="sonik-windows-amd64-managed.exe"
+          BASE="https://github.com/${REPO}/releases/download"
+          HASH="$(curl -fsSL "${BASE}/${TAG}/checksums.sha256" | awk -v a="$ASSET" '$2 == a { print $1 }')"
+          test -n "$HASH" || { echo "::error::${ASSET} is not in checksums.sha256 of ${TAG}"; exit 1; }
+          jq --indent 4 \
+            --arg v "$VERSION" \
+            --arg u "${BASE}/${TAG}/${ASSET}#/sonik.exe" \
+            --arg h "$HASH" \
+            --arg au "${BASE}/v\$version/${ASSET}#/sonik.exe" \
+            '.version = $v
+             | .architecture."64bit".url = $u
+             | .architecture."64bit".hash = $h
+             | .autoupdate.architecture."64bit".url = $au' \
+            bucket/sonik.json > sonik.json.tmp
+          mv sonik.json.tmp bucket/sonik.json
+          if git diff --quiet; then echo "Manifest already at ${VERSION}"; exit 0; fi
+          git diff
+          if [ "$DRY_RUN" = "true" ]; then echo "dry run: not pushing"; exit 0; fi
+          git -c user.name="$GIT_NAME" -c user.email="$GIT_EMAIL" commit -am "sonik ${VERSION}"
+          git push
+          # The push runs the bucket's own test.yml (scoop install + sonik doctor on Windows).
+
+  winget:
+    # Only works once the first manifest (microsoft/winget-pkgs#493187) is merged.
+    if: ${{ !contains(inputs.tag, '-') && !inputs.dry_run }}
+    runs-on: windows-latest
+    steps:
+      # Pinned to the commit of tag v2. The action itself installs cargo-binstall@main and the
+      # latest komac, which run with WINGET_TOKEN; that is why this token is separate.
+      - uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
+        with:
+          identifier: Irithell.Sonik
+          release-tag: ${{ inputs.tag }}
+          installers-regex: 'sonik-windows-amd64-managed\.exe$'
+          fork-user: Irithell
+          token: ${{ secrets.WINGET_TOKEN }}
