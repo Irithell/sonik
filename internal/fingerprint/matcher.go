@@ -143,8 +143,9 @@ func ComputeSlidingSimilarity(query []uint32, ref []uint32, minOverlapFrames int
 }
 
 // RankMatches returns up to topK [Match] entries sorted by descending similarity
-// and the similarity margin between the top match and the highest-scoring match of a distinct label.
-func RankMatches(query []uint32, signatures []Signature, minOverlapFrames int, topK int) ([]Match, float64) {
+// and the similarity margin between the top match and the highest-scoring match of a distinct label,
+// or nil when no signature of a different label scored.
+func RankMatches(query []uint32, signatures []Signature, minOverlapFrames int, topK int) ([]Match, *float64) {
 	wrapped := make([]StoreSignature, len(signatures))
 	for i, s := range signatures {
 		wrapped[i] = StoreSignature{Signature: s}
@@ -181,8 +182,9 @@ func ScoreAllStoreSignatures(query []uint32, entries []StoreSignature, minOverla
 }
 
 // RankStoreSignatures scores every entry across all stores, computes distinct_label_margin over the
-// full merged score list before truncation, and returns up to topK matches.
-func RankStoreSignatures(query []uint32, entries []StoreSignature, minOverlapFrames int, topK int) ([]StoreMatch, float64) {
+// full merged score list before truncation, and returns up to topK matches. The margin is nil when no
+// signature of a different label scored.
+func RankStoreSignatures(query []uint32, entries []StoreSignature, minOverlapFrames int, topK int) ([]StoreMatch, *float64) {
 	if topK < 1 {
 		topK = 1
 	}
@@ -199,18 +201,16 @@ func RankStoreSignatures(query []uint32, entries []StoreSignature, minOverlapFra
 		return all[i].SignatureID < all[j].SignatureID
 	})
 
-	distinctMargin := 0.0
+	// nil when no signature of a different label scored: there is nothing to be separated from.
+	var distinctMargin *float64
 	if len(all) > 0 {
-		topLabel := all[0].Label
-		topSim := all[0].Similarity
-		bestOtherSim := 0.0
 		for _, m := range all[1:] {
-			if m.Label != topLabel {
-				bestOtherSim = m.Similarity
+			if m.Label != all[0].Label {
+				margin := math.Round((all[0].Similarity-m.Similarity)*10000) / 10000
+				distinctMargin = &margin
 				break
 			}
 		}
-		distinctMargin = math.Round((topSim-bestOtherSim)*10000) / 10000
 	}
 
 	if len(all) > topK {

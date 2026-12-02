@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- distinct_label_margin is null when no signature of a different label scored. It used to repeat top_match.similarity, which made a weak match with a single registered label look clearly separated. Consumers that read the field as a number must handle null.
+
 ## [0.2.4] - 2026-11-30
 
 ### Fixed

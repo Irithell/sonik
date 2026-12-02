@@ -81,8 +81,8 @@ func TestRankMatches_DistinctLabelMargin(t *testing.T) {
 	if len(matches) != 2 {
 		t.Fatalf("expected topK 2 matches, got %d", len(matches))
 	}
-	if margin <= 0.5 {
-		t.Fatalf("expected distinct-label margin > 0.5 even with duplicate label variants, got %f", margin)
+	if margin == nil || *margin <= 0.5 {
+		t.Fatalf("expected distinct-label margin > 0.5 even with duplicate label variants, got %v", margin)
 	}
 }
 
@@ -142,5 +142,50 @@ func BenchmarkRankMatches(b *testing.B) {
 				}
 			})
 		}
+	}
+}
+
+func TestRankMatches_DistinctLabelMarginNilWithoutCompetingLabel(t *testing.T) {
+	base := []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	flipped := make([]uint32, len(base))
+	for i, v := range base {
+		flipped[i] = v ^ 0xff
+	}
+
+	cases := []struct {
+		name  string
+		query []uint32
+		sigs  []Signature
+	}{
+		{
+			name:  "single label with several variants",
+			query: base,
+			sigs: []Signature{
+				{ID: "1", Label: "alpha", Variant: "original", Fingerprint: base},
+				{ID: "2", Label: "alpha", Variant: "pitch:+2", Fingerprint: flipped},
+			},
+		},
+		{
+			name:  "empty store",
+			query: base,
+			sigs:  nil,
+		},
+		{
+			name:  "no signature with enough overlap",
+			query: base[:4],
+			sigs: []Signature{
+				{ID: "1", Label: "alpha", Variant: "original", Fingerprint: base},
+				{ID: "2", Label: "beta", Variant: "original", Fingerprint: flipped},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, margin := RankMatches(tc.query, tc.sigs, 8, 5)
+			if margin != nil {
+				t.Fatalf("expected nil distinct-label margin, got %v", *margin)
+			}
+		})
 	}
 }

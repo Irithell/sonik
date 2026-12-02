@@ -23,8 +23,8 @@ import (
 // Signals combines [audio.AcousticSignals] with fingerprint similarity metrics.
 type Signals struct {
 	audio.AcousticSignals
-	MaxSimilarity       float64 `json:"max_similarity"`
-	DistinctLabelMargin float64 `json:"distinct_label_margin"`
+	MaxSimilarity       float64  `json:"max_similarity"`
+	DistinctLabelMargin *float64 `json:"distinct_label_margin"`
 }
 
 // Timings records per-stage execution times in milliseconds.
@@ -854,7 +854,7 @@ func (a *Analyzer) scoreFeatures(features audio.Features, topK int, selected []n
 
 	matchStart := time.Now()
 	matches := []fingerprint.StoreMatch{}
-	distinctMargin := 0.0
+	var distinctMargin *float64
 	if sufficient {
 		matches, distinctMargin = fingerprint.RankStoreSignatures(
 			features.Fingerprint,
@@ -874,10 +874,14 @@ func (a *Analyzer) scoreFeatures(features audio.Features, topK int, selected []n
 		maxSim = m.Similarity
 	}
 
+	var logMargin any // the value, not the pointer address; nil when no other label scored
+	if distinctMargin != nil {
+		logMargin = *distinctMargin
+	}
 	a.logger.Info(
 		"audio analyzed",
 		"max_similarity", maxSim,
-		"distinct_margin", distinctMargin,
+		"distinct_margin", logMargin,
 		"total_ms", totalMs,
 	)
 

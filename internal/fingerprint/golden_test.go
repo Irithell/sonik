@@ -87,7 +87,7 @@ func TestGoldenMatcher_TwoStoresMarginFromLabelOutsideTopK(t *testing.T) {
 		t.Fatalf("expected 2 matches, got %d", len(matches))
 	}
 	wantMargin := 0.125 // 1.0 - 0.875
-	if math.Abs(margin-wantMargin) > 1e-4 {
+	if margin == nil || math.Abs(*margin-wantMargin) > 1e-4 {
 		t.Fatalf("expected distinct_label_margin=%v from store-b label outside top_k, got %v", wantMargin, margin)
 	}
 }

@@ -470,7 +470,7 @@ Check the fields of an `analyze` response in this order:
 | 0.68 – 0.85 | Weak or ambiguous. The thresholds in this document do not classify this range; inspect `matches` and `overlap_frames` before deciding. |
 | 0.85 or higher | Strong match. |
 
-4. `signals.distinct_label_margin`: 0.15 or higher means the top label is clearly separated from every other label. Below 0.15 means a different label scored close to the top match; inspect `matches`.
+4. `signals.distinct_label_margin`: 0.15 or higher means the top label is clearly separated from every other label. Below 0.15 means a different label scored close to the top match; inspect `matches`. `null` means no signature of a different label scored, so the margin cannot confirm the separation: decide by `top_match.similarity` alone, and register references of other labels if you need a margin.
 5. `top_match.overlap_frames`: more overlapping frames give a more reliable score. A value close to `--min-overlap` is less reliable.
 
 Example: the `analyze` response above has `has_sufficient_fingerprint: true`, similarity 0.9457, and `distinct_label_margin` 0.2951, which is a strong and unambiguous match for `alert-sample`.
@@ -516,7 +516,7 @@ Example: the `analyze` response above has `has_sufficient_fingerprint: true`, si
 | `clipped_ratio` | 0.00 – 1.00 | Fraction of `audible_windows` with RMS >= -3 dBFS |
 | `zero_crossing_rate` | 0.00 – 1.00 | Rate of waveform sign changes per sample; low on bass/tonal sounds, high on sibilance, screams, or white noise |
 | `max_similarity` | 0.00 – 1.00 | `top_match.similarity`, or 0 when no match was evaluated |
-| `distinct_label_margin` | 0.00 – 1.00 | Difference between `top_match.similarity` and the best score from a different `label`; >= 0.15 indicates unambiguous separation |
+| `distinct_label_margin` | 0.00 – 1.00, or `null` | Difference between `top_match.similarity` and the best score from a different `label`; >= 0.15 indicates unambiguous separation. `null` when no signature of a different label scored |
 
 ### `metadata` Fields
 
