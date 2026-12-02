@@ -81,8 +81,8 @@ func TestRankMatches_DistinctLabelMargin(t *testing.T) {
 	if len(matches) != 2 {
 		t.Fatalf("expected topK 2 matches, got %d", len(matches))
 	}
-	if margin <= 0.5 {
-		t.Fatalf("expected distinct-label margin > 0.5 even with duplicate label variants, got %f", margin)
+	if margin == nil || *margin <= 0.5 {
+		t.Fatalf("expected distinct-label margin > 0.5 even with duplicate label variants, got %v", margin)
 	}
 }
 

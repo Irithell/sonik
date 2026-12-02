@@ -347,8 +347,8 @@ func TestMultiStore_UnionMarginOutsideTopKReloadAndNoStoreLeak(t *testing.T) {
 		t.Fatalf("expected union across main and extra stores, got top=%+v matches=%+v", res.TopMatch, res.Matches)
 	}
 	// Margin must be 1.0 - 0.875 = 0.125 (computed from "other-1" outside top_k=2, and "hit-2" across extra did NOT shrink margin).
-	if res.Signals.DistinctLabelMargin != 0.125 {
-		t.Fatalf("expected distinct_label_margin=0.125 from #3 outside top_k, got %v", res.Signals.DistinctLabelMargin)
+	if m := res.Signals.DistinctLabelMargin; m == nil || *m != 0.125 {
+		t.Fatalf("expected distinct_label_margin=0.125 from #3 outside top_k, got %v", m)
 	}
 
 	// Single-store operations with 2 stores must return ERR_INVALID_CONFIG.
