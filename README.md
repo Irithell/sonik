@@ -116,10 +116,11 @@ These packages install `ffmpeg` and `fpcalc` as dependencies.
 | :--- | :--- | :--- |
 | ![Homebrew](https://img.shields.io/badge/macOS%20%2F%20Linux-Homebrew-FBB040?style=flat-square&logo=homebrew&logoColor=white) | [`brew` tap](https://github.com/Irithell/homebrew-sonik) | `brew install irithell/sonik/sonik` |
 | ![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=dotnet&logoColor=white) | [`scoop` bucket](https://github.com/Irithell/scoop-sonik) | `scoop bucket add sonik https://github.com/Irithell/scoop-sonik` then `scoop install sonik/sonik` |
+| ![Android Termux](https://img.shields.io/badge/Android_Termux-3DDC84?style=flat-square&logo=android&logoColor=181825) | [TUR](https://github.com/termux-user-repository/tur) | `pkg install tur-repo` then `pkg install sonik` |
 
 ### Quick Install
 
-Linux, macOS, and Android / Termux:
+Linux, macOS, and Android / Termux (on Termux, the TUR package in [Package Managers](#package-managers) is the recommended way):
 
 ```bash
 curl -fsSL https://github.com/Irithell/sonik/releases/latest/download/install.sh | bash
