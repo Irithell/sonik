@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every match (`top_match`, `matches[]`, and `compare` pairs) has a `coverage` field: the share of the shorter fingerprint, reference or query, that the alignment covers. A low value means the score comes from a small overlap.
 - `--min-coverage` (`SONIK_MIN_COVERAGE`, default 0, disabled) skips alignments whose coverage is below the given value.
 - Package manager builds: with `-X main.updateMode=managed` (and optionally `-X main.packageManager=<name>`), `sonik update` makes no network request and fails with the new `ERR_UPDATE_MANAGED`, naming the package manager command. `sonik version` and `sonik doctor` report `update_mode` and `package_manager`. Releases also ship `sonik-linux-amd64-managed`, `sonik-linux-arm64-managed`, and `sonik-windows-amd64-managed.exe` for package managers that use prebuilt binaries; the existing assets are unchanged.
+- sonik is available in the Termux User Repository (TUR): `pkg install tur-repo`, then `pkg install sonik`.
 - `register` warns with `WARN_LOW_INFORMATION_REFERENCE` (and `bit_bias`) when the reference is a steady sound, such as constant noise or a sustained tone. Unrelated steady sounds can score above the noise floor against such a reference. Registration still succeeds.
 
 ### Changed
