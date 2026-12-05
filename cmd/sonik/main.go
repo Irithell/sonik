@@ -141,6 +141,8 @@ func main() {
 		}
 	case "update", "--update":
 		err = runUpdateCLI(&cfg, args)
+	case "completions":
+		err = runCompletions(args, os.Stdout)
 	case "doctor":
 		err = runDoctor(&cfg, args)
 	case "analyze":
@@ -207,6 +209,7 @@ COMMANDS:
     worker   [flags]                         Run persistent JSON-lines worker on stdin/stdout
     doctor   [flags]                         Verify ffmpeg, fpcalc, and store directory access
     update                                   Download and install the latest sonik release
+    completions <bash|zsh|fish>              Print the shell completion script
     version                                  Print version information as JSON
     help                                     Print this help message
 
