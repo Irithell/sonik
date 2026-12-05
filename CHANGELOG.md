@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-05
+
 ### Added
 
 - `sonik completions bash|zsh|fish` prints a shell completion script for subcommands, flag names, and file paths. Flag names come from `sonik <command> -h`, so the scripts follow the installed version.
@@ -135,7 +137,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configurable runtime limits (`--concurrency`, `--max-seconds`, `--max-bytes`, `--timeout-ms`, `--min-overlap`, `--silence-floor`, `--top-k`) and binary paths.
 - Standardized error catalog (`ERR_*`) and documentation (`README.md`, `ARCHITECTURE.md`, `ERROR_CODES.md`, `BENCHMARKS.md`).
 
-[Unreleased]: https://github.com/Irithell/sonik/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/Irithell/sonik/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/Irithell/sonik/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/Irithell/sonik/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Irithell/sonik/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/Irithell/sonik/compare/v0.2.3...v0.2.4
