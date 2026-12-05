@@ -128,6 +128,8 @@ curl -fsSL https://github.com/Irithell/sonik/releases/latest/download/install.sh
 
 The installer detects your OS and architecture, verifies the SHA-256 checksum, renames the binary to `sonik`, and installs it into `$PREFIX/bin`, `/usr/local/bin`, or `~/.local/bin`.
 
+> **Self-update:** `sonik update` replaces the binary only when the latest release is newer than the installed version. It never downgrades and never replaces a local build (`version: dev`); in those cases it returns `"updated": false` with a `reason` (`up_to_date`, `newer_than_latest`, `dev_build`, or `unrecognized_latest`).
+
 > **Package manager builds:** builds shipped by Homebrew, Scoop, winget, the TUR, or the AUR refuse `sonik update` with `ERR_UPDATE_MANAGED` and name the command of that package manager (for example `brew upgrade sonik`), so the package manager stays in charge of the binary. `sonik version` and `sonik doctor` report `update_mode` (`self` or `managed`) and, for managed builds, `package_manager`.
 
 > **Self-update DNS & TLS on Android / Termux:** On systems where `/etc/resolv.conf` does not exist or is unreadable, `sonik update` falls back to `$PREFIX/etc/resolv.conf` or, if absent, to `1.1.1.1` and `8.8.8.8`. Set `SONIK_DNS` (comma-separated `host[:port]`) to select DNS servers when the fallback resolver is active (`SONIK_DNS` has no effect when `/etc/resolv.conf` is present and readable). Go's standard `SSL_CERT_FILE` and `SSL_CERT_DIR` environment variables are honored on the first TLS attempt; if system CA roots are not found at standard Linux paths, `sonik update` falls back once to `$PREFIX/etc/tls/cert.pem` or `/system/etc/security/cacerts` (or you can run `SSL_CERT_FILE=$PREFIX/etc/tls/cert.pem sonik update`).

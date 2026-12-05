@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tags that contain `-` (for example `v0.3.0-rc.1`) are published as pre-releases, so they never become the latest release used by `install.sh`, `sonik update`, and the TUR auto-update.
 - The Homebrew tap, the Scoop bucket, and the winget manifest are updated by CI after each stable release.
 - distinct_label_margin is null when no signature of a different label scored. It used to repeat top_match.similarity, which made a weak match with a single registered label look clearly separated. Consumers that read the field as a number must handle null.
+- `sonik update` no longer replaces the binary with an older release (for example from a pre-release, or after a release is deleted) and no longer replaces local `dev` builds. When it does not update, the response has `latest_version` and a `reason`: `up_to_date`, `newer_than_latest`, `dev_build`, or `unrecognized_latest`.
+
+### Fixed
+
+- `sonik update` on Windows: the running `sonik.exe` is renamed to `sonik.exe.old` before the new one takes its place, because Windows does not allow overwriting a running executable. The `.old` file is removed on the next `sonik update`.
+- `sonik update` caps downloads (64 KiB for `checksums.sha256`, 128 MiB for the binary), so an oversized response fails before it can exhaust memory.
 
 ## [0.2.4] - 2026-11-30
 

@@ -424,6 +424,7 @@ func runUpdate(pretty bool) error {
 	if err := managedUpdateError(updateMode, packageManager); err != nil {
 		return err
 	}
+	removeStaleExecutable(runtime.GOOS)
 	resolver := buildUpdateResolver()
 	baseClient := newUpdateHTTPClient(resolver)
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoSlug)
@@ -432,12 +433,14 @@ func runUpdate(pretty bool) error {
 		return err
 	}
 
-	if rel.TagName == version {
+	if reason := skipUpdateReason(version, rel.TagName); reason != "" {
 		writeJSON(os.Stdout, cliResponse{
 			OK: true,
 			Data: map[string]any{
-				"updated": false,
-				"version": version,
+				"updated":        false,
+				"version":        version,
+				"latest_version": rel.TagName,
+				"reason":         reason,
 			},
 		}, pretty)
 		return nil
@@ -449,7 +452,7 @@ func runUpdate(pretty bool) error {
 	}
 
 	baseDownload := fmt.Sprintf("https://github.com/%s/releases/download/%s", repoSlug, rel.TagName)
-	checksumBytes, err := downloadBytes(client, baseDownload+"/checksums.sha256")
+	checksumBytes, err := downloadBytes(client, baseDownload+"/checksums.sha256", maxChecksumsBytes)
 	if err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "failed to download checksums.sha256", err)
 	}
@@ -459,7 +462,7 @@ func runUpdate(pretty bool) error {
 		return serrors.New(serrors.CodeInvalidRequest, fmt.Sprintf("checksum not found for %s", assetName))
 	}
 
-	binaryBytes, err := downloadBytes(client, baseDownload+"/"+assetName)
+	binaryBytes, err := downloadBytes(client, baseDownload+"/"+assetName, maxBinaryBytes)
 	if err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, fmt.Sprintf("failed to download %s", assetName), err)
 	}
@@ -500,7 +503,7 @@ func runUpdate(pretty bool) error {
 		return serrors.Wrap(serrors.CodeStoreIO, "failed to close update binary", err)
 	}
 
-	if err := os.Rename(tmpPath, exePath); err != nil {
+	if err := replaceExecutable(tmpPath, exePath, runtime.GOOS); err != nil {
 		_ = os.Remove(tmpPath)
 		return serrors.Wrap(serrors.CodeStoreIO, "failed to replace executable", err)
 	}
@@ -515,6 +518,109 @@ func runUpdate(pretty bool) error {
 		},
 	}, pretty)
 	return nil
+}
+
+// replaceExecutable moves the downloaded binary over exePath. Windows does not allow
+// overwriting a running .exe, but does allow renaming it, so the current one is moved
+// to exePath+".old" first and put back if the new one cannot take its place.
+func replaceExecutable(tmpPath, exePath, goos string) error {
+	if goos != "windows" {
+		return os.Rename(tmpPath, exePath)
+	}
+	oldPath := exePath + ".old"
+	_ = os.Remove(oldPath)
+	if err := os.Rename(exePath, oldPath); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, exePath); err != nil {
+		if restoreErr := os.Rename(oldPath, exePath); restoreErr != nil {
+			return fmt.Errorf("%w (restoring the previous executable from %s also failed: %v)", err, oldPath, restoreErr)
+		}
+		return err
+	}
+	return nil
+}
+
+// removeStaleExecutable deletes the .old binary a previous Windows update left behind;
+// it could not be deleted then because it was still running.
+func removeStaleExecutable(goos string) {
+	if goos != "windows" {
+		return
+	}
+	exePath, err := os.Executable()
+	if err != nil {
+		return
+	}
+	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
+		exePath = resolved
+	}
+	_ = os.Remove(exePath + ".old")
+}
+
+// skipUpdateReason returns why the installed version must not be replaced by latest,
+// or "" when latest is newer. Local builds ("dev") are never replaced.
+func skipUpdateReason(installed, latest string) string {
+	cmp, ok := compareVersions(latest, installed)
+	switch {
+	case !ok:
+		if _, installedOK := compareVersions(installed, installed); !installedOK {
+			return "dev_build"
+		}
+		return "unrecognized_latest"
+	case cmp == 0:
+		return "up_to_date"
+	case cmp < 0:
+		return "newer_than_latest"
+	}
+	return ""
+}
+
+// compareVersions compares two vMAJOR.MINOR.PATCH[-pre] tags. ok is false when either
+// does not parse. A pre-release is lower than the release of the same core.
+// shortcut: pre-release suffixes compare as whole strings (rc.10 < rc.9); switch to
+// golang.org/x/mod/semver if tags ever need numeric pre-release parts.
+func compareVersions(a, b string) (cmp int, ok bool) {
+	parse := func(v string) (core [3]int, pre string, ok bool) {
+		v, found := strings.CutPrefix(v, "v")
+		if !found {
+			return core, "", false
+		}
+		v, pre, _ = strings.Cut(v, "-")
+		parts := strings.Split(v, ".")
+		if len(parts) != 3 {
+			return core, "", false
+		}
+		for i, p := range parts {
+			n, err := strconv.Atoi(p)
+			if err != nil || n < 0 {
+				return core, "", false
+			}
+			core[i] = n
+		}
+		return core, pre, true
+	}
+	ac, ap, aok := parse(a)
+	bc, bp, bok := parse(b)
+	if !aok || !bok {
+		return 0, false
+	}
+	for i := range ac {
+		if ac[i] != bc[i] {
+			if ac[i] < bc[i] {
+				return -1, true
+			}
+			return 1, true
+		}
+	}
+	switch {
+	case ap == bp:
+		return 0, true
+	case ap == "":
+		return 1, true
+	case bp == "":
+		return -1, true
+	}
+	return strings.Compare(ap, bp), true
 }
 
 func fetchLatestRelease(client *http.Client, apiURL string) (githubRelease, error) {
@@ -541,7 +647,14 @@ func fetchLatestRelease(client *http.Client, apiURL string) (githubRelease, erro
 	return rel, nil
 }
 
-func downloadBytes(client *http.Client, url string) ([]byte, error) {
+// Download caps: the body is held in memory before the SHA-256 check, so an oversized
+// response must fail before it can exhaust memory. Release binaries are ~10 MiB.
+const (
+	maxChecksumsBytes = 64 << 10
+	maxBinaryBytes    = 128 << 20
+)
+
+func downloadBytes(client *http.Client, url string, maxBytes int64) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -557,7 +670,14 @@ func downloadBytes(client *http.Client, url string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
-	return io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("download exceeds %d bytes", maxBytes)
+	}
+	return data, nil
 }
 
 func parseChecksumForAsset(checksums string, assetName string) string {

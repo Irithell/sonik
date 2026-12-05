@@ -8,6 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1834,5 +1836,103 @@ func TestVersionAndDoctor_UpdateModeFields(t *testing.T) {
 	data, _ := inspectDoctor(&cfg)
 	if data["update_mode"] != "managed" || data["package_manager"] != "termux" {
 		t.Fatalf("expected doctor to report managed/termux, got update_mode=%v package_manager=%v", data["update_mode"], data["package_manager"])
+	}
+}
+
+func TestDownloadBytes_Limit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(bytes.Repeat([]byte("x"), 16))
+	}))
+	defer srv.Close()
+
+	data, err := downloadBytes(srv.Client(), srv.URL, 16)
+	if err != nil || len(data) != 16 {
+		t.Fatalf("expected 16 bytes at the limit, got %d bytes, err %v", len(data), err)
+	}
+	if _, err := downloadBytes(srv.Client(), srv.URL, 15); err == nil || !strings.Contains(err.Error(), "exceeds 15 bytes") {
+		t.Fatalf("expected limit error, got %v", err)
+	}
+}
+
+func TestCompareVersions(t *testing.T) {
+	cases := []struct {
+		a, b   string
+		want   int
+		wantOK bool
+	}{
+		{"v0.3.0", "v0.3.0", 0, true},
+		{"v0.3.0", "v0.2.4", 1, true},
+		{"v0.2.4", "v0.10.0", -1, true},
+		{"v1.0.0", "v0.99.99", 1, true},
+		{"v0.3.0", "v0.3.0-rc1", 1, true},
+		{"v0.3.0-rc1", "v0.3.0", -1, true},
+		{"v0.3.0-rc2", "v0.3.0-rc1", 1, true},
+		{"v0.3.0-rc1", "v0.2.4", 1, true},
+		{"dev", "v0.2.4", 0, false},
+		{"v0.2.4", "0.2.4", 0, false},
+		{"v0.2", "v0.2.4", 0, false},
+		{"v0.2.x", "v0.2.4", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := compareVersions(tc.a, tc.b)
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("compareVersions(%q, %q) = %d, %v; want %d, %v", tc.a, tc.b, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}
+
+func TestSkipUpdateReason(t *testing.T) {
+	cases := []struct{ installed, latest, want string }{
+		{"v0.2.4", "v0.3.0", ""},
+		{"v0.3.0-rc1", "v0.3.0", ""},
+		{"v0.3.0", "v0.3.0", "up_to_date"},
+		{"v0.3.0-rc1", "v0.2.4", "newer_than_latest"},
+		{"v0.3.0", "v0.2.4", "newer_than_latest"},
+		{"dev", "v0.3.0", "dev_build"},
+		{"v0.2.4", "nightly", "unrecognized_latest"},
+	}
+	for _, tc := range cases {
+		if got := skipUpdateReason(tc.installed, tc.latest); got != tc.want {
+			t.Errorf("skipUpdateReason(%q, %q) = %q; want %q", tc.installed, tc.latest, got, tc.want)
+		}
+	}
+}
+
+func TestReplaceExecutable_Windows(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "sonik.exe")
+	tmp := filepath.Join(dir, ".sonik-update-1")
+	mustWrite := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readFile := func(path string) string {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	mustWrite(exe, "current")
+	mustWrite(exe+".old", "stale")
+	mustWrite(tmp, "new")
+	if err := replaceExecutable(tmp, exe, "windows"); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	if readFile(exe) != "new" || readFile(exe+".old") != "current" {
+		t.Fatalf("expected new binary in place and current one in .old")
+	}
+
+	// The new binary is missing, so the second rename fails and the previous one must come back.
+	mustWrite(exe, "current")
+	if err := replaceExecutable(filepath.Join(dir, "missing"), exe, "windows"); err == nil {
+		t.Fatal("expected an error when the new binary cannot be moved")
+	}
+	if readFile(exe) != "current" {
+		t.Fatal("expected the previous executable to be restored")
 	}
 }

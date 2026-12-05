@@ -257,7 +257,7 @@ func TestFetchLatestReleaseWithFallback(t *testing.T) {
 			t.Fatal("expected winning client to be the newly constructed retry client")
 		}
 
-		data, err := downloadBytes(winningClient, srv.URL+"/checksums.sha256")
+		data, err := downloadBytes(winningClient, srv.URL+"/checksums.sha256", maxChecksumsBytes)
 		if err != nil {
 			t.Fatalf("downloadBytes with winning client failed: %v", err)
 		}
