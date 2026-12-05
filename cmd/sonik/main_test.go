@@ -8,6 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1834,5 +1836,20 @@ func TestVersionAndDoctor_UpdateModeFields(t *testing.T) {
 	data, _ := inspectDoctor(&cfg)
 	if data["update_mode"] != "managed" || data["package_manager"] != "termux" {
 		t.Fatalf("expected doctor to report managed/termux, got update_mode=%v package_manager=%v", data["update_mode"], data["package_manager"])
+	}
+}
+
+func TestDownloadBytes_Limit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(bytes.Repeat([]byte("x"), 16))
+	}))
+	defer srv.Close()
+
+	data, err := downloadBytes(srv.Client(), srv.URL, 16)
+	if err != nil || len(data) != 16 {
+		t.Fatalf("expected 16 bytes at the limit, got %d bytes, err %v", len(data), err)
+	}
+	if _, err := downloadBytes(srv.Client(), srv.URL, 15); err == nil || !strings.Contains(err.Error(), "exceeds 15 bytes") {
+		t.Fatalf("expected limit error, got %v", err)
 	}
 }

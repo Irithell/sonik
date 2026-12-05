@@ -449,7 +449,7 @@ func runUpdate(pretty bool) error {
 	}
 
 	baseDownload := fmt.Sprintf("https://github.com/%s/releases/download/%s", repoSlug, rel.TagName)
-	checksumBytes, err := downloadBytes(client, baseDownload+"/checksums.sha256")
+	checksumBytes, err := downloadBytes(client, baseDownload+"/checksums.sha256", maxChecksumsBytes)
 	if err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "failed to download checksums.sha256", err)
 	}
@@ -459,7 +459,7 @@ func runUpdate(pretty bool) error {
 		return serrors.New(serrors.CodeInvalidRequest, fmt.Sprintf("checksum not found for %s", assetName))
 	}
 
-	binaryBytes, err := downloadBytes(client, baseDownload+"/"+assetName)
+	binaryBytes, err := downloadBytes(client, baseDownload+"/"+assetName, maxBinaryBytes)
 	if err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, fmt.Sprintf("failed to download %s", assetName), err)
 	}
@@ -541,7 +541,14 @@ func fetchLatestRelease(client *http.Client, apiURL string) (githubRelease, erro
 	return rel, nil
 }
 
-func downloadBytes(client *http.Client, url string) ([]byte, error) {
+// Download caps: the body is held in memory before the SHA-256 check, so an oversized
+// response must fail before it can exhaust memory. Release binaries are ~10 MiB.
+const (
+	maxChecksumsBytes = 64 << 10
+	maxBinaryBytes    = 128 << 20
+)
+
+func downloadBytes(client *http.Client, url string, maxBytes int64) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -557,7 +564,14 @@ func downloadBytes(client *http.Client, url string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
-	return io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("download exceeds %d bytes", maxBytes)
+	}
+	return data, nil
 }
 
 func parseChecksumForAsset(checksums string, assetName string) string {
