@@ -182,9 +182,25 @@ sonik calibrate [flags] --positives <dir> --negatives <dir> [--recursive]
 sonik worker   [flags]
 sonik doctor   [flags]
 sonik update
+sonik completions bash|zsh|fish
 sonik version
 sonik --version
 sonik help
+```
+
+`sonik <command> -h` lists the flags of a command.
+
+### Shell Completions
+
+`sonik completions` prints a completion script for subcommands, flag names, and file paths. Flag names are read from `sonik <command> -h` while you type, so they always match the installed version.
+
+```bash
+# bash (~/.bashrc)
+source <(sonik completions bash)
+# zsh (~/.zshrc, after compinit)
+source <(sonik completions zsh)
+# fish
+sonik completions fish > ~/.config/fish/completions/sonik.fish
 ```
 
 ### Configuration
