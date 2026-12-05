@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -352,4 +353,34 @@ func TestFetchLatestReleaseWithFallback(t *testing.T) {
 			t.Fatalf("expected CA hint on failed retry, got %q", err.Error())
 		}
 	})
+}
+
+func TestDialIPv4First(t *testing.T) {
+	var calls []string
+	fake := func(failTCP4 bool) func(ctx context.Context, network, address string) (net.Conn, error) {
+		return func(ctx context.Context, network, address string) (net.Conn, error) {
+			calls = append(calls, network)
+			if network == "tcp4" && failTCP4 {
+				return nil, errors.New("no IPv4")
+			}
+			c1, c2 := net.Pipe()
+			_ = c2.Close()
+			return c1, nil
+		}
+	}
+
+	calls = nil
+	if _, err := dialIPv4First(fake(false))(context.Background(), "tcp", "github.com:443"); err != nil || !reflect.DeepEqual(calls, []string{"tcp4"}) {
+		t.Fatalf("expected a single tcp4 dial, got %v err=%v", calls, err)
+	}
+
+	calls = nil
+	if _, err := dialIPv4First(fake(true))(context.Background(), "tcp", "github.com:443"); err != nil || !reflect.DeepEqual(calls, []string{"tcp4", "tcp"}) {
+		t.Fatalf("expected tcp4 then tcp, got %v err=%v", calls, err)
+	}
+
+	calls = nil
+	if _, err := dialIPv4First(fake(true))(context.Background(), "udp", "8.8.8.8:53"); err != nil || !reflect.DeepEqual(calls, []string{"udp"}) {
+		t.Fatalf("expected other networks to pass through, got %v err=%v", calls, err)
+	}
 }
