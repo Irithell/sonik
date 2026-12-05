@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -52,7 +53,7 @@ func newUpdateHTTPClientWithRoots(resolver *net.Resolver, roots *x509.CertPool) 
 			KeepAlive: 30 * time.Second,
 			Resolver:  resolver,
 		}
-		transport.DialContext = dialer.DialContext
+		transport.DialContext = dialIPv4First(dialer.DialContext)
 	}
 	if roots != nil {
 		transport.TLSClientConfig = &tls.Config{
@@ -63,6 +64,23 @@ func newUpdateHTTPClientWithRoots(resolver *net.Resolver, roots *x509.CertPool) 
 
 	client.Transport = transport
 	return client
+}
+
+// dialIPv4First is used with the fallback resolver (Android/Termux). Some mobile networks
+// never answer AAAA queries sent to public DNS servers, and Go waits for that query to time
+// out (about 20 s) before using the A records. Dialing tcp4 asks only for A records; plain
+// tcp is tried only when IPv4 fails, for networks without IPv4.
+func dialIPv4First(dial func(ctx context.Context, network, address string) (net.Conn, error)) func(ctx context.Context, network, address string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		if network != "tcp" {
+			return dial(ctx, network, address)
+		}
+		conn, err := dial(ctx, "tcp4", address)
+		if err == nil || ctx.Err() != nil {
+			return conn, err
+		}
+		return dial(ctx, network, address)
+	}
 }
 
 func fetchLatestReleaseWithCABackup(
@@ -104,7 +122,12 @@ func fetchLatestReleaseWithFallback(
 	retryClient := buildRetryClient(pool)
 	rel, retryErr := fetchLatestRelease(retryClient, apiURL)
 	if retryErr != nil {
-		return githubRelease{}, nil, withCABundleHint(firstErr)
+		// Report the retry's own error: once the CA bundle is trusted, the failure can be
+		// something else entirely (rate limit, timeout) that the hint would hide.
+		if isUnknownAuthorityError(retryErr) {
+			return githubRelease{}, nil, withCABundleHint(retryErr)
+		}
+		return githubRelease{}, nil, retryErr
 	}
 	return rel, retryClient, nil
 }

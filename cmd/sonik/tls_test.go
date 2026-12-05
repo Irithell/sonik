@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -352,4 +353,64 @@ func TestFetchLatestReleaseWithFallback(t *testing.T) {
 			t.Fatalf("expected CA hint on failed retry, got %q", err.Error())
 		}
 	})
+}
+
+func TestDialIPv4First(t *testing.T) {
+	var calls []string
+	fake := func(failTCP4 bool) func(ctx context.Context, network, address string) (net.Conn, error) {
+		return func(ctx context.Context, network, address string) (net.Conn, error) {
+			calls = append(calls, network)
+			if network == "tcp4" && failTCP4 {
+				return nil, errors.New("no IPv4")
+			}
+			c1, c2 := net.Pipe()
+			_ = c2.Close()
+			return c1, nil
+		}
+	}
+
+	calls = nil
+	if _, err := dialIPv4First(fake(false))(context.Background(), "tcp", "github.com:443"); err != nil || !reflect.DeepEqual(calls, []string{"tcp4"}) {
+		t.Fatalf("expected a single tcp4 dial, got %v err=%v", calls, err)
+	}
+
+	calls = nil
+	if _, err := dialIPv4First(fake(true))(context.Background(), "tcp", "github.com:443"); err != nil || !reflect.DeepEqual(calls, []string{"tcp4", "tcp"}) {
+		t.Fatalf("expected tcp4 then tcp, got %v err=%v", calls, err)
+	}
+
+	calls = nil
+	if _, err := dialIPv4First(fake(true))(context.Background(), "udp", "8.8.8.8:53"); err != nil || !reflect.DeepEqual(calls, []string{"udp"}) {
+		t.Fatalf("expected other networks to pass through, got %v err=%v", calls, err)
+	}
+}
+
+func TestFetchLatestReleaseWithFallback_ReportsRetryError(t *testing.T) {
+	srv := newEphemeralTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+
+	prefix := t.TempDir()
+	certPath := filepath.Join(prefix, "etc", "tls", "cert.pem")
+	if err := os.MkdirAll(filepath.Dir(certPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(certPath, serverCertPEM(t, srv), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err := fetchLatestReleaseWithFallback(
+		newEmptyRootsHTTPClient(),
+		func(pool *x509.CertPool) *http.Client { return newUpdateHTTPClientWithRoots(nil, pool) },
+		srv.URL+"/releases/latest",
+		prefix,
+		nil,
+	)
+	if err == nil || !strings.Contains(err.Error(), "status 403") {
+		t.Fatalf("expected the retry's 403 error, got %v", err)
+	}
+	if strings.Contains(err.Error(), caBundleHint) || isUnknownAuthorityError(err) {
+		t.Fatalf("expected no certificate error or CA hint once the bundle is trusted, got %q", err.Error())
+	}
 }

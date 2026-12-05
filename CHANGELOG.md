@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `sonik update` on Android/Termux timed out on mobile networks that never answer IPv6 (AAAA) queries sent to public DNS servers: each lookup waited about 20 s before using the IPv4 address. When sonik uses its own DNS fallback (no `/etc/resolv.conf`), it now connects over IPv4 first and tries IPv6 only if IPv4 fails.
+- When the first `sonik update` request fails on certificates and the retry with the Termux CA bundle fails for another reason (for example a GitHub API rate limit), the error now shows that reason instead of the certificate error and the `SSL_CERT_FILE` hint.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added
