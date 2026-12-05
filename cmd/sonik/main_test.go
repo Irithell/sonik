@@ -1771,6 +1771,7 @@ func setBuildUpdateVars(t *testing.T, mode, manager string) {
 func TestManagedUpdateError(t *testing.T) {
 	cases := []struct {
 		mode, manager string
+		goos          string
 		wantErr       bool
 		wantHint      string
 	}{
@@ -1783,12 +1784,13 @@ func TestManagedUpdateError(t *testing.T) {
 		{mode: "managed", manager: "termux", wantErr: true, wantHint: "pkg upgrade sonik"},
 		{mode: "managed", manager: "aur", wantErr: true, wantHint: "yay -Syu sonik"},
 		{mode: "managed", manager: "docker", wantErr: true, wantHint: "docker pull ghcr.io/irithell/sonik"},
-		{mode: "managed", manager: "", wantErr: true, wantHint: "scoop update sonik, or winget upgrade Irithell.Sonik"},
-		{mode: "managed", manager: "unknown-pm", wantErr: true, wantHint: "update it with that package manager"},
+		{mode: "managed", manager: "", goos: "windows", wantErr: true, wantHint: "scoop update sonik, or winget upgrade Irithell.Sonik"},
+		{mode: "managed", manager: "", goos: "linux", wantErr: true, wantHint: "update it with the package manager that installed it"},
+		{mode: "managed", manager: "unknown-pm", goos: "windows", wantErr: true, wantHint: "update it with that package manager"},
 	}
 	for _, tc := range cases {
-		t.Run(tc.mode+"/"+tc.manager, func(t *testing.T) {
-			err := managedUpdateError(tc.mode, tc.manager)
+		t.Run(tc.mode+"/"+tc.manager+"/"+tc.goos, func(t *testing.T) {
+			err := managedUpdateError(tc.mode, tc.manager, tc.goos)
 			if !tc.wantErr {
 				if err != nil {
 					t.Fatalf("expected self-update to be allowed, got %v", err)

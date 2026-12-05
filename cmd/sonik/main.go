@@ -65,14 +65,18 @@ func updateModeName(mode string) string {
 
 // managedUpdateError returns ERR_UPDATE_MANAGED for package manager builds, or nil when
 // sonik may replace its own binary.
-func managedUpdateError(mode, manager string) error {
+func managedUpdateError(mode, manager, goos string) error {
 	if updateModeName(mode) != "managed" {
 		return nil
 	}
 	if cmd, ok := packageManagerUpgrade[manager]; ok {
 		return serrors.New(serrors.CodeUpdateManaged, fmt.Sprintf("sonik was installed by %s; update it with: %s", manager, cmd))
 	}
-	return serrors.New(serrors.CodeUpdateManaged, "sonik was installed by a package manager; update it with that package manager (for example: scoop update sonik, or winget upgrade Irithell.Sonik)")
+	// Release -managed assets carry no package manager name; only the Windows one is used by Scoop and winget.
+	if goos == "windows" {
+		return serrors.New(serrors.CodeUpdateManaged, "sonik was installed by a package manager; update it with that package manager (for example: scoop update sonik, or winget upgrade Irithell.Sonik)")
+	}
+	return serrors.New(serrors.CodeUpdateManaged, "sonik was installed by a package manager; update it with the package manager that installed it")
 }
 
 type cliResponse struct {
@@ -421,7 +425,7 @@ func inspectDoctor(cfg *config.Config) (map[string]any, error) {
 }
 
 func runUpdate(pretty bool) error {
-	if err := managedUpdateError(updateMode, packageManager); err != nil {
+	if err := managedUpdateError(updateMode, packageManager, runtime.GOOS); err != nil {
 		return err
 	}
 	removeStaleExecutable(runtime.GOOS)
