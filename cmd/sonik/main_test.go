@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -1936,5 +1937,54 @@ func TestReplaceExecutable_Windows(t *testing.T) {
 	}
 	if readFile(exe) != "current" {
 		t.Fatal("expected the previous executable to be restored")
+	}
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = prev }()
+	fn()
+	_ = w.Close()
+	out, _ := io.ReadAll(r)
+	return string(out)
+}
+
+func TestParseFlags_HelpListsFlags(t *testing.T) {
+	cfg := config.Default()
+	var err error
+	out := captureStdout(t, func() {
+		err = runVersion(&cfg, []string{"-h"})
+	})
+	if !errors.Is(err, errHelpShown) {
+		t.Fatalf("expected errHelpShown, got %v", err)
+	}
+	if !strings.Contains(out, "  -store ") || !strings.Contains(out, "  -pretty") {
+		t.Fatalf("expected the flags of the command on stdout, got %q", out)
+	}
+}
+
+func TestRunUpdateCLI_ParsesBeforeNetwork(t *testing.T) {
+	setBuildUpdateVars(t, "", "")
+	// Any network attempt would fail here: no proxy is reachable at this address.
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	t.Setenv("SONIK_DNS", "127.0.0.1:1")
+
+	cfg := config.Default()
+	var err error
+	out := captureStdout(t, func() { err = runUpdateCLI(&cfg, []string{"-h"}) })
+	if !errors.Is(err, errHelpShown) || !strings.Contains(out, "-pretty") {
+		t.Fatalf("expected -h to print the update flags without updating, got err=%v out=%q", err, out)
+	}
+	for _, args := range [][]string{{"--bogus"}, {"extra"}} {
+		err := runUpdateCLI(&cfg, args)
+		if serrors.ExtractCode(err) != serrors.CodeInvalidRequest || strings.Contains(err.Error(), "release") {
+			t.Fatalf("args %v: expected a flag error before any request, got %v", args, err)
+		}
 	}
 }

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `sonik completions bash|zsh|fish` prints a shell completion script for subcommands, flag names, and file paths. Flag names come from `sonik <command> -h`, so the scripts follow the installed version.
+
+### Changed
+
+- `sonik <command> -h` prints the flags of the command and exits with status 0. It used to print an `ERR_INVALID_REQUEST` JSON error.
+
+### Fixed
+
+- `sonik update` parsed no arguments, so `sonik update -h` or a mistyped flag ran the update. It now accepts `--pretty`, prints its flags on `-h`, and rejects unknown flags and arguments before any network request.
+
 ## [0.3.1] - 2026-12-05
 
 ### Fixed

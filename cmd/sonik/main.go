@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -139,7 +140,9 @@ func main() {
 			return
 		}
 	case "update", "--update":
-		err = runUpdate(cfg.Pretty)
+		err = runUpdateCLI(&cfg, args)
+	case "completions":
+		err = runCompletions(args, os.Stdout)
 	case "doctor":
 		err = runDoctor(&cfg, args)
 	case "analyze":
@@ -164,6 +167,9 @@ func main() {
 		err = serrors.New(serrors.CodeInvalidRequest, fmt.Sprintf("unknown subcommand: %s", subcommand))
 	}
 
+	if errors.Is(err, errHelpShown) {
+		return
+	}
 	if err != nil {
 		code := serrors.ExtractCode(err)
 		writeJSON(os.Stdout, cliResponse{
@@ -203,8 +209,11 @@ COMMANDS:
     worker   [flags]                         Run persistent JSON-lines worker on stdin/stdout
     doctor   [flags]                         Verify ffmpeg, fpcalc, and store directory access
     update                                   Download and install the latest sonik release
+    completions <bash|zsh|fish>              Print the shell completion script
     version                                  Print version information as JSON
     help                                     Print this help message
+
+    Run sonik <COMMAND> -h to list the flags of a command.
 
 COMMON FLAGS:
     --store <[alias=]path>  Signature store path (repeatable for analyze/list; default: sonik-signatures.json)
@@ -296,11 +305,41 @@ func bindCommonFlags(fs *flag.FlagSet, cfg *config.Config) {
 	fs.BoolVar(&cfg.Pretty, "pretty", cfg.Pretty, "pretty-print JSON output (ignored in worker mode)")
 }
 
+// errHelpShown ends a command after -h printed its flags; main exits with status 0.
+var errHelpShown = errors.New("help shown")
+
+// parseFlags parses args and, for -h or --help, prints the flags of the command to stdout.
+// The shell completion scripts read this output to complete flag names.
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	err := fs.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		fs.SetOutput(os.Stdout)
+		fs.PrintDefaults()
+		return errHelpShown
+	}
+	return err
+}
+
+// runUpdateCLI parses the update flags first, so that "sonik update -h" prints them
+// instead of updating.
+func runUpdateCLI(cfg *config.Config, args []string) error {
+	fs := flag.NewFlagSet("update", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.BoolVar(&cfg.Pretty, "pretty", cfg.Pretty, "pretty-print JSON output")
+	if err := parseFlags(fs, args); err != nil {
+		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid update flags", err)
+	}
+	if fs.NArg() > 0 {
+		return serrors.New(serrors.CodeInvalidRequest, fmt.Sprintf("unexpected update argument: %s", fs.Arg(0)))
+	}
+	return runUpdate(cfg.Pretty)
+}
+
 func runVersion(cfg *config.Config, args []string) error {
 	fs := flag.NewFlagSet("version", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	bindCommonFlags(fs, cfg)
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid version flags", err)
 	}
 	if err := cfg.Validate(); err != nil {
@@ -317,7 +356,7 @@ func runDoctor(cfg *config.Config, args []string) error {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	bindCommonFlags(fs, cfg)
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid doctor flags", err)
 	}
 	if err := cfg.Validate(); err != nil {
@@ -724,7 +763,7 @@ func runAnalyze(cfg *config.Config, logger *slog.Logger, args []string) error {
 	topK := cfg.TopK
 	fs.IntVar(&topK, "top-k", topK, "maximum ranked matches to return")
 
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid analyze flags", err)
 	}
 
@@ -767,7 +806,7 @@ func runRegister(cfg *config.Config, logger *slog.Logger, args []string) error {
 	fs.StringVar(&label, "label", "", "signature label")
 	fs.StringVar(&pitchList, "pitch-shifts", "0", "comma-separated pitch shifts in semitones")
 
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid register flags", err)
 	}
 
@@ -831,7 +870,7 @@ func runList(cfg *config.Config, logger *slog.Logger, args []string) error {
 	fs.SetOutput(io.Discard)
 	bindCommonFlags(fs, cfg)
 
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid list flags", err)
 	}
 
@@ -860,7 +899,7 @@ func runRemove(cfg *config.Config, logger *slog.Logger, args []string) error {
 	fs.StringVar(&id, "id", "", "signature ID to remove")
 	fs.StringVar(&label, "label", "", "signature label to remove all matching signatures")
 
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid remove flags", err)
 	}
 	if (id == "") == (label == "") {
@@ -908,7 +947,7 @@ func runExport(cfg *config.Config, logger *slog.Logger, args []string) error {
 	fs.StringVar(&outFormat, "out-format", "auto", "output format (auto, json, jsonl, sqlite)")
 	fs.BoolVar(&overwrite, "overwrite", false, "overwrite existing output file")
 
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid export flags", err)
 	}
 	if _, err := store.ParseFormat(outFormat); err != nil {
@@ -951,7 +990,7 @@ func runImport(cfg *config.Config, logger *slog.Logger, args []string) error {
 	fs.StringVar(&inFormat, "in-format", "auto", "input format (auto, json, jsonl, sqlite)")
 	fs.StringVar(&onConflict, "on-conflict", "fail", "conflict handling (fail or skip)")
 
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid import flags", err)
 	}
 	if _, err := store.ParseFormat(inFormat); err != nil {
@@ -994,7 +1033,7 @@ func runCompare(cfg *config.Config, args []string) error {
 	fs.StringVar(&pathB, "b", "", "target store B path")
 	fs.Float64Var(&threshold, "threshold", threshold, "minimum similarity threshold in [0.0, 1.0]")
 
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid compare flags", err)
 	}
 	if err := cfg.Validate(); err != nil {
@@ -1032,7 +1071,7 @@ func runCalibrate(cfg *config.Config, logger *slog.Logger, args []string) error 
 	fs.StringVar(&negDir, "negatives", "", "directory containing negative audio samples")
 	fs.BoolVar(&recursive, "recursive", false, "recursively scan subdirectories")
 
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid calibrate flags", err)
 	}
 	if err := cfg.Validate(); err != nil {
@@ -1058,7 +1097,7 @@ func runWorker(cfg *config.Config, logger *slog.Logger, args []string) error {
 	fs.SetOutput(io.Discard)
 	bindCommonFlags(fs, cfg)
 
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid worker flags", err)
 	}
 
