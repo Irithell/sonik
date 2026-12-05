@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-05
+
 ### Fixed
 
 - `sonik update` on Android/Termux timed out on mobile networks that never answer IPv6 (AAAA) queries sent to public DNS servers: each lookup waited about 20 s before using the IPv4 address. When sonik uses its own DNS fallback (no `/etc/resolv.conf`), it now connects over IPv4 first and tries IPv6 only if IPv4 fails.
@@ -121,7 +123,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configurable runtime limits (`--concurrency`, `--max-seconds`, `--max-bytes`, `--timeout-ms`, `--min-overlap`, `--silence-floor`, `--top-k`) and binary paths.
 - Standardized error catalog (`ERR_*`) and documentation (`README.md`, `ARCHITECTURE.md`, `ERROR_CODES.md`, `BENCHMARKS.md`).
 
-[Unreleased]: https://github.com/Irithell/sonik/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Irithell/sonik/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/Irithell/sonik/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Irithell/sonik/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/Irithell/sonik/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/Irithell/sonik/compare/v0.2.2...v0.2.3
