@@ -53,16 +53,9 @@ jobs:
         run: |
           prerelease=""
           case "${GITHUB_REF_NAME}" in *-*) prerelease="--prerelease" ;; esac
-          # Notes come from the CHANGELOG section of this version (v0.3.0-rc1 reads [0.3.0]);
-          # before that section exists, a pre-release reads [Unreleased].
-          version="${GITHUB_REF_NAME#v}"
-          section() { awk -v h="## [$1]" 'index($0, h) == 1 { f = 1; next } /^## \[/ { if (f) exit } f' CHANGELOG.md; }
-          section "${version%%-*}" > notes.md
-          if ! grep -q '[^[:space:]]' notes.md && [ -n "$prerelease" ]; then section Unreleased > notes.md; fi
-          if grep -q '[^[:space:]]' notes.md; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
           gh release create "${GITHUB_REF_NAME}" dist/* \
             --title "${GITHUB_REF_NAME}" \
-            "${notes[@]}" ${prerelease}
+            --generate-notes ${prerelease}
 
   packages:
     needs: release
