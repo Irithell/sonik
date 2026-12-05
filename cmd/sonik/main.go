@@ -432,12 +432,14 @@ func runUpdate(pretty bool) error {
 		return err
 	}
 
-	if rel.TagName == version {
+	if reason := skipUpdateReason(version, rel.TagName); reason != "" {
 		writeJSON(os.Stdout, cliResponse{
 			OK: true,
 			Data: map[string]any{
-				"updated": false,
-				"version": version,
+				"updated":        false,
+				"version":        version,
+				"latest_version": rel.TagName,
+				"reason":         reason,
 			},
 		}, pretty)
 		return nil
@@ -515,6 +517,72 @@ func runUpdate(pretty bool) error {
 		},
 	}, pretty)
 	return nil
+}
+
+// skipUpdateReason returns why the installed version must not be replaced by latest,
+// or "" when latest is newer. Local builds ("dev") are never replaced.
+func skipUpdateReason(installed, latest string) string {
+	cmp, ok := compareVersions(latest, installed)
+	switch {
+	case !ok:
+		if _, installedOK := compareVersions(installed, installed); !installedOK {
+			return "dev_build"
+		}
+		return "unrecognized_latest"
+	case cmp == 0:
+		return "up_to_date"
+	case cmp < 0:
+		return "newer_than_latest"
+	}
+	return ""
+}
+
+// compareVersions compares two vMAJOR.MINOR.PATCH[-pre] tags. ok is false when either
+// does not parse. A pre-release is lower than the release of the same core.
+// shortcut: pre-release suffixes compare as whole strings (rc.10 < rc.9); switch to
+// golang.org/x/mod/semver if tags ever need numeric pre-release parts.
+func compareVersions(a, b string) (cmp int, ok bool) {
+	parse := func(v string) (core [3]int, pre string, ok bool) {
+		v, found := strings.CutPrefix(v, "v")
+		if !found {
+			return core, "", false
+		}
+		v, pre, _ = strings.Cut(v, "-")
+		parts := strings.Split(v, ".")
+		if len(parts) != 3 {
+			return core, "", false
+		}
+		for i, p := range parts {
+			n, err := strconv.Atoi(p)
+			if err != nil || n < 0 {
+				return core, "", false
+			}
+			core[i] = n
+		}
+		return core, pre, true
+	}
+	ac, ap, aok := parse(a)
+	bc, bp, bok := parse(b)
+	if !aok || !bok {
+		return 0, false
+	}
+	for i := range ac {
+		if ac[i] != bc[i] {
+			if ac[i] < bc[i] {
+				return -1, true
+			}
+			return 1, true
+		}
+	}
+	switch {
+	case ap == bp:
+		return 0, true
+	case ap == "":
+		return 1, true
+	case bp == "":
+		return -1, true
+	}
+	return strings.Compare(ap, bp), true
 }
 
 func fetchLatestRelease(client *http.Client, apiURL string) (githubRelease, error) {

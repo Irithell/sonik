@@ -1853,3 +1853,47 @@ func TestDownloadBytes_Limit(t *testing.T) {
 		t.Fatalf("expected limit error, got %v", err)
 	}
 }
+
+func TestCompareVersions(t *testing.T) {
+	cases := []struct {
+		a, b   string
+		want   int
+		wantOK bool
+	}{
+		{"v0.3.0", "v0.3.0", 0, true},
+		{"v0.3.0", "v0.2.4", 1, true},
+		{"v0.2.4", "v0.10.0", -1, true},
+		{"v1.0.0", "v0.99.99", 1, true},
+		{"v0.3.0", "v0.3.0-rc1", 1, true},
+		{"v0.3.0-rc1", "v0.3.0", -1, true},
+		{"v0.3.0-rc2", "v0.3.0-rc1", 1, true},
+		{"v0.3.0-rc1", "v0.2.4", 1, true},
+		{"dev", "v0.2.4", 0, false},
+		{"v0.2.4", "0.2.4", 0, false},
+		{"v0.2", "v0.2.4", 0, false},
+		{"v0.2.x", "v0.2.4", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := compareVersions(tc.a, tc.b)
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("compareVersions(%q, %q) = %d, %v; want %d, %v", tc.a, tc.b, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}
+
+func TestSkipUpdateReason(t *testing.T) {
+	cases := []struct{ installed, latest, want string }{
+		{"v0.2.4", "v0.3.0", ""},
+		{"v0.3.0-rc1", "v0.3.0", ""},
+		{"v0.3.0", "v0.3.0", "up_to_date"},
+		{"v0.3.0-rc1", "v0.2.4", "newer_than_latest"},
+		{"v0.3.0", "v0.2.4", "newer_than_latest"},
+		{"dev", "v0.3.0", "dev_build"},
+		{"v0.2.4", "nightly", "unrecognized_latest"},
+	}
+	for _, tc := range cases {
+		if got := skipUpdateReason(tc.installed, tc.latest); got != tc.want {
+			t.Errorf("skipUpdateReason(%q, %q) = %q; want %q", tc.installed, tc.latest, got, tc.want)
+		}
+	}
+}
