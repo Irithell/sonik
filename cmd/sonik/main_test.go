@@ -1897,3 +1897,42 @@ func TestSkipUpdateReason(t *testing.T) {
 		}
 	}
 }
+
+func TestReplaceExecutable_Windows(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "sonik.exe")
+	tmp := filepath.Join(dir, ".sonik-update-1")
+	mustWrite := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readFile := func(path string) string {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	mustWrite(exe, "current")
+	mustWrite(exe+".old", "stale")
+	mustWrite(tmp, "new")
+	if err := replaceExecutable(tmp, exe, "windows"); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	if readFile(exe) != "new" || readFile(exe+".old") != "current" {
+		t.Fatalf("expected new binary in place and current one in .old")
+	}
+
+	// The new binary is missing, so the second rename fails and the previous one must come back.
+	mustWrite(exe, "current")
+	if err := replaceExecutable(filepath.Join(dir, "missing"), exe, "windows"); err == nil {
+		t.Fatal("expected an error when the new binary cannot be moved")
+	}
+	if readFile(exe) != "current" {
+		t.Fatal("expected the previous executable to be restored")
+	}
+}

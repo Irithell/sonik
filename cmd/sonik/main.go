@@ -424,6 +424,7 @@ func runUpdate(pretty bool) error {
 	if err := managedUpdateError(updateMode, packageManager); err != nil {
 		return err
 	}
+	removeStaleExecutable(runtime.GOOS)
 	resolver := buildUpdateResolver()
 	baseClient := newUpdateHTTPClient(resolver)
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoSlug)
@@ -502,7 +503,7 @@ func runUpdate(pretty bool) error {
 		return serrors.Wrap(serrors.CodeStoreIO, "failed to close update binary", err)
 	}
 
-	if err := os.Rename(tmpPath, exePath); err != nil {
+	if err := replaceExecutable(tmpPath, exePath, runtime.GOOS); err != nil {
 		_ = os.Remove(tmpPath)
 		return serrors.Wrap(serrors.CodeStoreIO, "failed to replace executable", err)
 	}
@@ -517,6 +518,43 @@ func runUpdate(pretty bool) error {
 		},
 	}, pretty)
 	return nil
+}
+
+// replaceExecutable moves the downloaded binary over exePath. Windows does not allow
+// overwriting a running .exe, but does allow renaming it, so the current one is moved
+// to exePath+".old" first and put back if the new one cannot take its place.
+func replaceExecutable(tmpPath, exePath, goos string) error {
+	if goos != "windows" {
+		return os.Rename(tmpPath, exePath)
+	}
+	oldPath := exePath + ".old"
+	_ = os.Remove(oldPath)
+	if err := os.Rename(exePath, oldPath); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, exePath); err != nil {
+		if restoreErr := os.Rename(oldPath, exePath); restoreErr != nil {
+			return fmt.Errorf("%w (restoring the previous executable from %s also failed: %v)", err, oldPath, restoreErr)
+		}
+		return err
+	}
+	return nil
+}
+
+// removeStaleExecutable deletes the .old binary a previous Windows update left behind;
+// it could not be deleted then because it was still running.
+func removeStaleExecutable(goos string) {
+	if goos != "windows" {
+		return
+	}
+	exePath, err := os.Executable()
+	if err != nil {
+		return
+	}
+	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
+		exePath = resolved
+	}
+	_ = os.Remove(exePath + ".old")
 }
 
 // skipUpdateReason returns why the installed version must not be replaced by latest,
