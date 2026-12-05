@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-04
+
 ### Added
 
 - Every match (`top_match`, `matches[]`, and `compare` pairs) has a `coverage` field: the share of the shorter fingerprint, reference or query, that the alignment covers. A low value means the score comes from a small overlap.
@@ -114,7 +116,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configurable runtime limits (`--concurrency`, `--max-seconds`, `--max-bytes`, `--timeout-ms`, `--min-overlap`, `--silence-floor`, `--top-k`) and binary paths.
 - Standardized error catalog (`ERR_*`) and documentation (`README.md`, `ARCHITECTURE.md`, `ERROR_CODES.md`, `BENCHMARKS.md`).
 
-[Unreleased]: https://github.com/Irithell/sonik/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/Irithell/sonik/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Irithell/sonik/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/Irithell/sonik/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/Irithell/sonik/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/Irithell/sonik/compare/v0.2.1...v0.2.2
