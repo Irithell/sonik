@@ -122,7 +122,12 @@ func fetchLatestReleaseWithFallback(
 	retryClient := buildRetryClient(pool)
 	rel, retryErr := fetchLatestRelease(retryClient, apiURL)
 	if retryErr != nil {
-		return githubRelease{}, nil, withCABundleHint(firstErr)
+		// Report the retry's own error: once the CA bundle is trusted, the failure can be
+		// something else entirely (rate limit, timeout) that the hint would hide.
+		if isUnknownAuthorityError(retryErr) {
+			return githubRelease{}, nil, withCABundleHint(retryErr)
+		}
+		return githubRelease{}, nil, retryErr
 	}
 	return rel, retryClient, nil
 }

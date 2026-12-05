@@ -384,3 +384,33 @@ func TestDialIPv4First(t *testing.T) {
 		t.Fatalf("expected other networks to pass through, got %v err=%v", calls, err)
 	}
 }
+
+func TestFetchLatestReleaseWithFallback_ReportsRetryError(t *testing.T) {
+	srv := newEphemeralTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+
+	prefix := t.TempDir()
+	certPath := filepath.Join(prefix, "etc", "tls", "cert.pem")
+	if err := os.MkdirAll(filepath.Dir(certPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(certPath, serverCertPEM(t, srv), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err := fetchLatestReleaseWithFallback(
+		newEmptyRootsHTTPClient(),
+		func(pool *x509.CertPool) *http.Client { return newUpdateHTTPClientWithRoots(nil, pool) },
+		srv.URL+"/releases/latest",
+		prefix,
+		nil,
+	)
+	if err == nil || !strings.Contains(err.Error(), "status 403") {
+		t.Fatalf("expected the retry's 403 error, got %v", err)
+	}
+	if strings.Contains(err.Error(), caBundleHint) || isUnknownAuthorityError(err) {
+		t.Fatalf("expected no certificate error or CA hint once the bundle is trusted, got %q", err.Error())
+	}
+}
