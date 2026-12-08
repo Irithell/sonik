@@ -27,14 +27,17 @@ type Match struct {
 	OffsetFrames  int     `json:"offset_frames"`
 	OverlapFrames int     `json:"overlap_frames"`
 	Coverage      float64 `json:"coverage"`
+	// ReferenceCoverage is the share of the reference's informative frames that the alignment covers.
+	ReferenceCoverage float64 `json:"reference_coverage"`
 }
 
 // SlidingResult holds the highest-scoring offset alignment for a signature pair.
 type SlidingResult struct {
-	Similarity    float64
-	OffsetFrames  int
-	OverlapFrames int
-	Coverage      float64
+	Similarity        float64
+	OffsetFrames      int
+	OverlapFrames     int
+	Coverage          float64
+	ReferenceCoverage float64
 }
 
 // StoreSignature associates a [Signature] with its source store name without mutating [Signature].
@@ -122,7 +125,8 @@ func ComputeSlidingSimilarity(query []uint32, ref []uint32, minOverlapFrames int
 		return SlidingResult{}, false
 	}
 
-	coverageBase := min(InformativeFrames(ref), informative[qLen])
+	refInformative := InformativeFrames(ref)
+	coverageBase := min(refInformative, informative[qLen])
 	required := minOverlapFrames
 	if minCoverage > 0 {
 		required = max(required, int(math.Ceil(minCoverage*float64(coverageBase))))
@@ -179,11 +183,17 @@ func ComputeSlidingSimilarity(query []uint32, ref []uint32, minOverlapFrames int
 		coverage = math.Round(float64(bestOverlap)/float64(coverageBase)*10000) / 10000
 	}
 
+	referenceCoverage := 1.0
+	if bestOverlap < refInformative {
+		referenceCoverage = math.Round(float64(bestOverlap)/float64(refInformative)*10000) / 10000
+	}
+
 	return SlidingResult{
-		Similarity:    math.Round(bestSim*10000) / 10000,
-		OffsetFrames:  bestOffset,
-		OverlapFrames: bestOverlap,
-		Coverage:      coverage,
+		Similarity:        math.Round(bestSim*10000) / 10000,
+		OffsetFrames:      bestOffset,
+		OverlapFrames:     bestOverlap,
+		Coverage:          coverage,
+		ReferenceCoverage: referenceCoverage,
 	}, true
 }
 
@@ -214,13 +224,14 @@ func ScoreAllStoreSignatures(query []uint32, entries []StoreSignature, minOverla
 		all = append(all, StoreMatch{
 			Store: entry.Store,
 			Match: Match{
-				SignatureID:   entry.Signature.ID,
-				Label:         entry.Signature.Label,
-				Variant:       entry.Signature.Variant,
-				Similarity:    res.Similarity,
-				OffsetFrames:  res.OffsetFrames,
-				OverlapFrames: res.OverlapFrames,
-				Coverage:      res.Coverage,
+				SignatureID:       entry.Signature.ID,
+				Label:             entry.Signature.Label,
+				Variant:           entry.Signature.Variant,
+				Similarity:        res.Similarity,
+				OffsetFrames:      res.OffsetFrames,
+				OverlapFrames:     res.OverlapFrames,
+				Coverage:          res.Coverage,
+				ReferenceCoverage: res.ReferenceCoverage,
 			},
 		})
 	}
