@@ -270,3 +270,34 @@ func TestBitBias(t *testing.T) {
 		t.Fatalf("empty fingerprint: expected 0, got %v", got)
 	}
 }
+
+func TestRankStoreSignatures_ReferenceCoverage(t *testing.T) {
+	// Frames with balanced bits, each different from the previous one.
+	frames := func(seed uint32, n int) []uint32 {
+		out := make([]uint32, n)
+		for i, x := 0, seed; i < n; i++ {
+			x = x*1664525 + 1013904223
+			out[i] = x ^ (x >> 13) ^ 0x9e3779b9
+		}
+		return out
+	}
+	short := frames(1, 20)
+	long := append(append([]uint32{}, short...), frames(2, 30)...)
+	entries := []StoreSignature{
+		{Signature: Signature{ID: "a-long", Label: "long", Fingerprint: long}},
+		{Signature: Signature{ID: "b-short", Label: "short", Fingerprint: short}},
+	}
+
+	// The query is the short reference: both score 1.0 and coverage 1, but it covers only 40% of "long".
+	matches, _ := RankStoreSignatures(short, entries, 8, 0, 5)
+	got := map[string]float64{}
+	for _, m := range matches {
+		if m.Similarity != 1 || m.Coverage != 1 {
+			t.Fatalf("expected similarity and coverage 1, got %+v", m)
+		}
+		got[m.Label] = m.ReferenceCoverage
+	}
+	if got["short"] != 1 || got["long"] != 0.4 {
+		t.Fatalf("expected reference_coverage short=1 long=0.4, got %v", got)
+	}
+}

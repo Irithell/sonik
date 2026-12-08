@@ -499,6 +499,7 @@ Check the fields of an `analyze` response in this order:
 4. `signals.distinct_label_margin`: 0.15 or higher means the top label is clearly separated from every other label. Below 0.15 means a different label scored close to the top match; inspect `matches`. `null` means no signature of a different label scored, so the margin cannot confirm the separation: decide by `top_match.similarity` alone, and register references of other labels if you need a margin.
 5. `top_match.overlap_frames`: more overlapping frames give a more reliable score. A value close to `--min-overlap` is less reliable.
 6. `top_match.coverage`: the share of the shorter fingerprint (reference or query) that the alignment covers. 1 means the whole reference was found in the query, or the whole query was found in the reference. A low value means the score comes from a small overlap, often at the edge of the reference, and is less reliable.
+7. `reference_coverage` in `matches`: the share of each reference that its alignment covers. When two labels score within a few hundredths of each other, their references may share the same passage. A label whose reference the query covers in full is the likelier one, unless the query is only a fragment of a longer reference, so treat such results as ambiguous.
 
 Example: the `analyze` response above has `has_sufficient_fingerprint: true`, similarity 0.9457, and `distinct_label_margin` 0.2951, which is a strong and unambiguous match for `alert-sample`.
 
@@ -530,6 +531,7 @@ Example: the `analyze` response above has `has_sufficient_fingerprint: true`, si
 | `offset_frames` | `int` | Frame shift that produced the best alignment; positive means the query has leading audio before the matched segment, negative means the query starts after the reference start Example: 3 means the query has about 3 frames (about 0.36 s) of audio before the part that matches the start of the reference. |
 | `overlap_frames` | `int` | Number of aligned frames compared at `offset_frames`; repeated query frames (silence, steady sounds) are not compared |
 | `coverage` | `float` | `overlap_frames` divided by the informative frames of the shorter fingerprint (reference or query), in [0.0, 1.0]; 1 means the whole shorter side was aligned |
+| `reference_coverage` | `float` | `overlap_frames` divided by the informative frames of the reference, in [0.0, 1.0]; 1 means the whole reference was aligned |
 
 ### `signals` Fields
 
