@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-07
+
 ### Added
 
 - Every match has a `reference_coverage` field: the share of the reference that the alignment covers. It helps judge near ties between labels whose references share the same passage. Ranking and stored signatures are unchanged.
@@ -141,7 +143,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configurable runtime limits (`--concurrency`, `--max-seconds`, `--max-bytes`, `--timeout-ms`, `--min-overlap`, `--silence-floor`, `--top-k`) and binary paths.
 - Standardized error catalog (`ERR_*`) and documentation (`README.md`, `ARCHITECTURE.md`, `ERROR_CODES.md`, `BENCHMARKS.md`).
 
-[Unreleased]: https://github.com/Irithell/sonik/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/Irithell/sonik/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/Irithell/sonik/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/Irithell/sonik/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/Irithell/sonik/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Irithell/sonik/compare/v0.2.4...v0.3.0
