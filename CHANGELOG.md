@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Every match has a `reference_coverage` field: the share of the reference that the alignment covers. It helps judge near ties between labels whose references share the same passage. Ranking and stored signatures are unchanged.
+
 ## [0.3.2] - 2026-12-05
 
 ### Added
