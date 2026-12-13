@@ -687,7 +687,7 @@ func fetchLatestRelease(client *http.Client, apiURL string) (githubRelease, erro
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return githubRelease{}, serrors.New(serrors.CodeInvalidRequest, fmt.Sprintf("release API returned status %d", resp.StatusCode))
+		return githubRelease{}, serrors.New(serrors.CodeInvalidRequest, releaseStatusMessage(resp))
 	}
 
 	var rel githubRelease
@@ -695,6 +695,16 @@ func fetchLatestRelease(client *http.Client, apiURL string) (githubRelease, erro
 		return githubRelease{}, serrors.Wrap(serrors.CodeInvalidRequest, "failed to decode release metadata", err)
 	}
 	return rel, nil
+}
+
+// releaseStatusMessage names the reset time when the unauthenticated API limit (60 requests per hour) is spent.
+func releaseStatusMessage(resp *http.Response) string {
+	limited := resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests
+	reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64)
+	if !limited || resp.Header.Get("X-RateLimit-Remaining") != "0" || err != nil {
+		return fmt.Sprintf("release API returned status %d", resp.StatusCode)
+	}
+	return fmt.Sprintf("GitHub API rate limit exceeded; try again after %s (local time)", time.Unix(reset, 0).Local().Format("15:04"))
 }
 
 // Download caps: the body is held in memory before the SHA-256 check, so an oversized
