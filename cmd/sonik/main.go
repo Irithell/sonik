@@ -27,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Irithell/sonik/internal/audiofiles"
 	"github.com/Irithell/sonik/internal/config"
 	"github.com/Irithell/sonik/internal/engine"
 	serrors "github.com/Irithell/sonik/internal/errors"
@@ -170,6 +171,9 @@ func main() {
 	if errors.Is(err, errHelpShown) {
 		return
 	}
+	if errors.Is(err, errBatchFailed) {
+		os.Exit(1)
+	}
 	if err != nil {
 		code := serrors.ExtractCode(err)
 		writeJSON(os.Stdout, cliResponse{
@@ -307,6 +311,9 @@ func bindCommonFlags(fs *flag.FlagSet, cfg *config.Config) {
 
 // errHelpShown ends a command after -h printed its flags; main exits with status 0.
 var errHelpShown = errors.New("help shown")
+
+// errBatchFailed means a batch already reported its failures line by line; main only sets the exit code.
+var errBatchFailed = errors.New("batch had failures")
 
 // parseFlags parses args and, for -h or --help, prints the flags of the command to stdout.
 // The shell completion scripts read this output to complete flag names.
@@ -762,6 +769,8 @@ func runAnalyze(cfg *config.Config, logger *slog.Logger, args []string) error {
 	bindCommonFlags(fs, cfg)
 	topK := cfg.TopK
 	fs.IntVar(&topK, "top-k", topK, "maximum ranked matches to return")
+	var recursive bool
+	fs.BoolVar(&recursive, "recursive", false, "recursively scan subdirectories (batch mode)")
 
 	if err := parseFlags(fs, args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid analyze flags", err)
@@ -772,9 +781,20 @@ func runAnalyze(cfg *config.Config, logger *slog.Logger, args []string) error {
 		return err
 	}
 
-	target := fs.Arg(0)
-	if target == "" {
+	targets := fs.Args()
+	if len(targets) == 0 {
 		return serrors.New(serrors.CodeInvalidInput, "missing audio file path or '-' for stdin")
+	}
+	target := targets[0]
+	if len(targets) > 1 || isDir(target) {
+		files, expandErr := expandAnalyzeTargets(targets, recursive)
+		if expandErr != nil {
+			return expandErr
+		}
+		if !analyzeBatch(context.Background(), analyzer, files, topK, cfg.MaxConcurrency, os.Stdout) {
+			return errBatchFailed
+		}
+		return nil
 	}
 
 	ctx := context.Background()
@@ -794,6 +814,82 @@ func runAnalyze(cfg *config.Config, logger *slog.Logger, args []string) error {
 
 	writeJSON(os.Stdout, cliResponse{OK: true, Data: result}, cfg.Pretty)
 	return nil
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// expandAnalyzeTargets turns batch targets into files: directories are expanded, other paths pass through
+// so a missing file becomes its own error line instead of aborting the batch.
+func expandAnalyzeTargets(targets []string, recursive bool) ([]string, error) {
+	var files []string
+	for _, t := range targets {
+		if t == "-" {
+			return nil, serrors.New(serrors.CodeInvalidRequest, "'-' (stdin) cannot be combined with other targets")
+		}
+		if !isDir(t) {
+			files = append(files, t)
+			continue
+		}
+		found, err := audiofiles.ExpandDir(t, recursive)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, found...)
+	}
+	if len(files) == 0 {
+		return nil, serrors.New(serrors.CodeInvalidInput, "no supported audio files found")
+	}
+	return files, nil
+}
+
+type batchLine struct {
+	OK    bool                   `json:"ok"`
+	File  string                 `json:"file"`
+	Data  *engine.AnalysisResult `json:"data,omitempty"`
+	Error *cliErrorEntry         `json:"error,omitempty"`
+}
+
+// analyzeBatch writes one JSON line per file, in input order, and reports whether every file succeeded.
+func analyzeBatch(ctx context.Context, analyzer *engine.Analyzer, files []string, topK, workers int, w io.Writer) bool {
+	type item struct {
+		res  engine.AnalysisResult
+		err  error
+		done chan struct{}
+	}
+	items := make([]item, len(files))
+	jobs := make(chan int, len(files))
+	for i := range files {
+		items[i].done = make(chan struct{})
+		jobs <- i
+	}
+	close(jobs)
+
+	workers = max(1, min(workers, len(files)))
+	for range workers {
+		go func() {
+			for i := range jobs {
+				items[i].res, items[i].err = analyzer.AnalyzeFile(ctx, files[i], topK)
+				close(items[i].done)
+			}
+		}()
+	}
+
+	allOK := true
+	for i := range items {
+		<-items[i].done
+		line := batchLine{OK: items[i].err == nil, File: files[i]}
+		if items[i].err != nil {
+			allOK = false
+			line.Error = &cliErrorEntry{Code: serrors.ExtractCode(items[i].err), Message: items[i].err.Error()}
+		} else {
+			line.Data = &items[i].res
+		}
+		writeJSON(w, line, false)
+	}
+	return allOK
 }
 
 func runRegister(cfg *config.Config, logger *slog.Logger, args []string) error {

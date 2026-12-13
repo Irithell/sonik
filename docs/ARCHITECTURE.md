@@ -71,6 +71,8 @@ internal/engine/compare.go   Read-only directional multi-goroutine store compari
 
 The `-t` option is omitted when `--max-seconds` is 0.
 
+Batch mode (several targets or a directory) reuses one `Analyzer`, so the store is loaded once. A pool of `--concurrency` goroutines calls `AnalyzeFile`; results are written as JSON Lines in input order, each line as soon as it and all earlier lines are ready.
+
 ## Processing Pipeline (`register`)
 
 `register` creates one signature for each value in the pitch shift list (`--pitch-shifts` on the CLI, `pitch_shifts` in the worker). The value `0` creates the `original` variant; non-zero shifts produce `pitch:<signed semitones>` (for example `pitch:+2`, `pitch:-2`). Registration fails with `ERR_FINGERPRINT_TOO_SHORT` when the extracted informative frames are fewer than `--min-overlap`. When the reference fingerprint has a bit bias of 0.30 or more (bits that are almost always on or off, typical of steady noise or tones), registration succeeds with a `WARN_LOW_INFORMATION_REFERENCE` warning. The new signatures are written to the store with the atomic persistence described in [Algorithmic Details](#algorithmic-details), item 5.
