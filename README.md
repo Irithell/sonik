@@ -68,23 +68,42 @@ Typical uses:
 
 ## Quick Start
 
-Requires Go, `ffmpeg`, and `fpcalc` (see [Install](#install)).
+Install from a package manager ([Package Managers](#package-managers)), which also installs `ffmpeg` and `fpcalc`, or with the installer script ([Quick Install](#quick-install)):
 
 ```bash
-go build -o bin/sonik ./cmd/sonik
-./bin/sonik register --label alert-sample ./reference.ogg
-./bin/sonik analyze ./input.ogg
+brew install irithell/sonik/sonik
 ```
 
-The second command stores the reference in `sonik-signatures.json` in the current directory (the default `--store`). The third command prints JSON; read `data.top_match.similarity` and see [Reading the Results](#reading-the-results) to interpret it.
+Then register a reference and analyze a file:
+
+```bash
+sonik register --label alert-sample ./reference.ogg
+sonik analyze ./input.ogg
+```
+
+To compile it yourself, see [Build](#build).
+
+`register` stores the reference in `sonik-signatures.json` in the current directory (the default `--store`). `analyze` prints JSON; read `data.top_match.similarity` and see [Reading the Results](#reading-the-results) to interpret it.
 
 ---
 
 ## Install
 
+### Package Managers
+
+These packages install `ffmpeg` and `fpcalc` as dependencies.
+
+| Platform | Package Manager | Command |
+| :--- | :--- | :--- |
+| ![Homebrew](https://img.shields.io/badge/macOS%20%2F%20Linux-Homebrew-FBB040?style=flat-square&logo=homebrew&logoColor=white) | [`brew` tap](https://github.com/Irithell/homebrew-sonik) | `brew install irithell/sonik/sonik` |
+| ![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=dotnet&logoColor=white) | [`scoop` bucket](https://github.com/Irithell/scoop-sonik) | `scoop bucket add sonik https://github.com/Irithell/scoop-sonik` then `scoop install sonik/sonik` |
+| ![Android Termux](https://img.shields.io/badge/Android_Termux-3DDC84?style=flat-square&logo=android&logoColor=181825) | [TUR](https://github.com/termux-user-repository/tur) | `pkg install tur-repo` then `pkg install sonik` |
+
 ### Prerequisites
 
-- Go `1.23+`
+For the installer script or a manual build:
+
+- Go `1.23+` (manual build only)
 - `ffmpeg` in `PATH` or configured via `--ffmpeg` / `SONIK_FFMPEG_PATH`
 - `fpcalc` in `PATH` or configured via `--fpcalc` / `SONIK_FPCALC_PATH`
 
@@ -107,16 +126,6 @@ Verify both are reachable:
 ffmpeg -version
 fpcalc -version
 ```
-
-### Package Managers
-
-These packages install `ffmpeg` and `fpcalc` as dependencies.
-
-| Platform | Package Manager | Command |
-| :--- | :--- | :--- |
-| ![Homebrew](https://img.shields.io/badge/macOS%20%2F%20Linux-Homebrew-FBB040?style=flat-square&logo=homebrew&logoColor=white) | [`brew` tap](https://github.com/Irithell/homebrew-sonik) | `brew install irithell/sonik/sonik` |
-| ![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=dotnet&logoColor=white) | [`scoop` bucket](https://github.com/Irithell/scoop-sonik) | `scoop bucket add sonik https://github.com/Irithell/scoop-sonik` then `scoop install sonik/sonik` |
-| ![Android Termux](https://img.shields.io/badge/Android_Termux-3DDC84?style=flat-square&logo=android&logoColor=181825) | [TUR](https://github.com/termux-user-repository/tur) | `pkg install tur-repo` then `pkg install sonik` |
 
 ### Quick Install
 
