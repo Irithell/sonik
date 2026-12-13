@@ -125,8 +125,9 @@ func main() {
 		return
 	}
 
-	subcommand := os.Args[1]
-	args := os.Args[2:]
+	all := hoistLeadingFlags(os.Args[1:])
+	subcommand := all[0]
+	args := all[1:]
 	cfg := config.Default()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
@@ -212,12 +213,12 @@ COMMANDS:
     calibrate [flags] --positives <dir> --negatives <dir>  Optimize threshold across audio sets
     worker   [flags]                         Run persistent JSON-lines worker on stdin/stdout
     doctor   [flags]                         Verify ffmpeg, fpcalc, and store directory access
-    update                                   Download and install the latest sonik release
+    update [--check]                         Download and install the latest sonik release (--check only reports it)
     completions <bash|zsh|fish>              Print the shell completion script
     version                                  Print version information as JSON
     help                                     Print this help message
 
-    Run sonik <COMMAND> -h to list the flags of a command.
+    Run sonik <COMMAND> -h to list the flags of a command. Common flags can also go before the command.
 
 COMMON FLAGS:
     --store <[alias=]path>  Signature store path (repeatable for analyze/list; default: sonik-signatures.json)
@@ -309,6 +310,29 @@ func bindCommonFlags(fs *flag.FlagSet, cfg *config.Config) {
 	fs.BoolVar(&cfg.Pretty, "pretty", cfg.Pretty, "pretty-print JSON output (ignored in worker mode)")
 }
 
+// hoistLeadingFlags moves common flags given before the subcommand to after it,
+// so "sonik --pretty list" runs as "sonik list --pretty".
+func hoistLeadingFlags(args []string) []string {
+	if len(args) == 0 || len(args[0]) < 2 || args[0][0] != '-' {
+		return args
+	}
+	switch args[0] {
+	case "-h", "--help", "-v", "--version", "--update":
+		return args
+	}
+	cfg := config.Default()
+	fs := flag.NewFlagSet("global", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	bindCommonFlags(fs, &cfg)
+	if fs.Parse(args) != nil || fs.NArg() == 0 {
+		return args
+	}
+	rest := fs.Args()
+	leading := args[:len(args)-len(rest)]
+	out := append([]string{rest[0]}, leading...)
+	return append(out, rest[1:]...)
+}
+
 // errHelpShown ends a command after -h printed its flags; main exits with status 0.
 var errHelpShown = errors.New("help shown")
 
@@ -333,13 +357,15 @@ func runUpdateCLI(cfg *config.Config, args []string) error {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.BoolVar(&cfg.Pretty, "pretty", cfg.Pretty, "pretty-print JSON output")
+	var check bool
+	fs.BoolVar(&check, "check", false, "only report whether a newer release exists, without downloading")
 	if err := parseFlags(fs, args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid update flags", err)
 	}
 	if fs.NArg() > 0 {
 		return serrors.New(serrors.CodeInvalidRequest, fmt.Sprintf("unexpected update argument: %s", fs.Arg(0)))
 	}
-	return runUpdate(cfg.Pretty)
+	return runUpdate(cfg.Pretty, check)
 }
 
 func runVersion(cfg *config.Config, args []string) error {
@@ -470,19 +496,35 @@ func inspectDoctor(cfg *config.Config) (map[string]any, error) {
 	return data, nil
 }
 
-func runUpdate(pretty bool) error {
+// latestReleaseURL is a variable so tests can point it at a local server.
+var latestReleaseURL = fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoSlug)
+
+func runUpdate(pretty, check bool) error {
 	if err := managedUpdateError(updateMode, packageManager, runtime.GOOS); err != nil {
 		return err
 	}
-	removeStaleExecutable(runtime.GOOS)
 	resolver := buildUpdateResolver()
 	baseClient := newUpdateHTTPClient(resolver)
-	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoSlug)
-	rel, client, err := fetchLatestReleaseWithCABackup(baseClient, resolver, apiURL)
+	rel, client, err := fetchLatestReleaseWithCABackup(baseClient, resolver, latestReleaseURL)
 	if err != nil {
 		return err
 	}
 
+	if check {
+		reason := skipUpdateReason(version, rel.TagName)
+		data := map[string]any{
+			"version":          version,
+			"latest_version":   rel.TagName,
+			"update_available": reason == "",
+		}
+		if reason != "" {
+			data["reason"] = reason
+		}
+		writeJSON(os.Stdout, cliResponse{OK: true, Data: data}, pretty)
+		return nil
+	}
+
+	removeStaleExecutable(runtime.GOOS)
 	if reason := skipUpdateReason(version, rel.TagName); reason != "" {
 		writeJSON(os.Stdout, cliResponse{
 			OK: true,
@@ -687,7 +729,7 @@ func fetchLatestRelease(client *http.Client, apiURL string) (githubRelease, erro
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return githubRelease{}, serrors.New(serrors.CodeInvalidRequest, fmt.Sprintf("release API returned status %d", resp.StatusCode))
+		return githubRelease{}, serrors.New(serrors.CodeInvalidRequest, releaseStatusMessage(resp))
 	}
 
 	var rel githubRelease
@@ -695,6 +737,17 @@ func fetchLatestRelease(client *http.Client, apiURL string) (githubRelease, erro
 		return githubRelease{}, serrors.Wrap(serrors.CodeInvalidRequest, "failed to decode release metadata", err)
 	}
 	return rel, nil
+}
+
+// releaseStatusMessage names the reset time when the unauthenticated API limit (60 requests per hour) is spent.
+func releaseStatusMessage(resp *http.Response) string {
+	limited := resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests
+	reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64)
+	if !limited || resp.Header.Get("X-RateLimit-Remaining") != "0" || err != nil {
+		return fmt.Sprintf("release API returned status %d", resp.StatusCode)
+	}
+	// The zone is printed because builds without zone data (linux build on Termux) fall back to UTC.
+	return fmt.Sprintf("GitHub API rate limit exceeded; try again after %s", time.Unix(reset, 0).Local().Format("15:04 MST"))
 }
 
 // Download caps: the body is held in memory before the SHA-256 check, so an oversized

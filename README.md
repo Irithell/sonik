@@ -128,7 +128,7 @@ curl -fsSL https://github.com/Irithell/sonik/releases/latest/download/install.sh
 
 The installer detects your OS and architecture, verifies the SHA-256 checksum, renames the binary to `sonik`, and installs it into `$PREFIX/bin`, `/usr/local/bin`, or `~/.local/bin`.
 
-> **Self-update:** `sonik update` replaces the binary only when the latest release is newer than the installed version. It never downgrades and never replaces a local build (`version: dev`); in those cases it returns `"updated": false` with a `reason` (`up_to_date`, `newer_than_latest`, `dev_build`, or `unrecognized_latest`).
+> **Self-update:** `sonik update` replaces the binary only when the latest release is newer than the installed version. It never downgrades and never replaces a local build (`version: dev`); in those cases it returns `"updated": false` with a `reason` (`up_to_date`, `newer_than_latest`, `dev_build`, or `unrecognized_latest`). `sonik update --check` only reports `version`, `latest_version`, and `update_available` (plus `reason` when false), without downloading. The release check uses the unauthenticated GitHub API (60 requests per hour per IP); when the limit is spent, the error names the time it resets, with its time zone.
 
 > **Package manager builds:** builds shipped by Homebrew, Scoop, winget, the TUR, or the AUR refuse `sonik update` with `ERR_UPDATE_MANAGED` and name the command of that package manager (for example `brew upgrade sonik`), so the package manager stays in charge of the binary. `sonik version` and `sonik doctor` report `update_mode` (`self` or `managed`) and, for managed builds, `package_manager`.
 
@@ -182,18 +182,20 @@ sonik compare   [flags] --a <path> --b <path> [--threshold 0.85] [--min-overlap 
 sonik calibrate [flags] --positives <dir> --negatives <dir> [--recursive]
 sonik worker   [flags]
 sonik doctor   [flags]
-sonik update
+sonik update   [--check]
 sonik completions bash|zsh|fish
 sonik version
 sonik --version
 sonik help
 ```
 
-`sonik <command> -h` lists the flags of a command.
+`sonik <command> -h` lists the flags of a command. Common flags can also go before the command: `sonik --pretty --store ./signatures.json list` is the same as `sonik list --pretty --store ./signatures.json`. Flags go before positional arguments (files, directories, `-`).
 
 ### Shell Completions
 
 `sonik completions` prints a completion script for subcommands, flag names, and file paths. Flag names are read from `sonik <command> -h` while you type, so they always match the installed version.
+
+The Homebrew tap installs the scripts for all three shells; with other installs, add the line for your shell:
 
 ```bash
 # bash (~/.bashrc)
