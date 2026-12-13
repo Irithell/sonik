@@ -11,6 +11,10 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -46,6 +50,14 @@ jobs:
           GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="${MLDFLAGS}" -o dist/sonik-linux-arm64-managed ./cmd/sonik
           GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="${MLDFLAGS}" -o dist/sonik-windows-amd64-managed.exe ./cmd/sonik
           (cd dist && sha256sum sonik-* install.sh > checksums.sha256)
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/sonik-*
+            dist/install.sh
+            dist/checksums.sha256
 
       - name: Publish GitHub Release
         env:

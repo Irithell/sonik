@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sonik analyze` accepts several files and directories (`--recursive` for subdirectories). It loads the store once, analyzes with `--concurrency` workers, and writes JSON Lines, one line per file with its `file` path. A failed file gets an error line without stopping the batch, and the exit code is 1 if any file failed. A single file and `-` (stdin) keep the current output.
 - `sonik update --check` reports `version`, `latest_version`, and `update_available` (plus `reason` when false) without downloading. Package manager builds still refuse it with `ERR_UPDATE_MANAGED`, without any network request.
 - Common flags can go before the subcommand: `sonik --pretty --store ./signatures.json list` is the same as `sonik list --pretty --store ./signatures.json`.
+- Release assets (binaries, `install.sh`, and `checksums.sha256`) carry a build provenance attestation. Verify a download with `gh attestation verify <file> -R Irithell/sonik`.
 
 ### Changed
 
