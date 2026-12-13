@@ -1,13 +1,56 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Irithell/sonik/internal/config"
 )
+
+func TestRunUpdateCheck(t *testing.T) {
+	setBuildUpdateVars(t, "", "")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"tag_name":"v0.5.0"}`)
+	}))
+	defer srv.Close()
+	prevURL, prevVersion := latestReleaseURL, version
+	t.Cleanup(func() { latestReleaseURL, version = prevURL, prevVersion })
+	latestReleaseURL = srv.URL
+
+	cases := []struct {
+		current   string
+		available bool
+		reason    string
+	}{
+		{"v0.4.0", true, ""},
+		{"v0.5.0", false, "up_to_date"},
+		{"dev", false, "dev_build"},
+	}
+	for _, tc := range cases {
+		version = tc.current
+		var err error
+		out := captureStdout(t, func() { cfg := config.Default(); err = runUpdateCLI(&cfg, []string{"--check"}) })
+		if err != nil {
+			t.Fatalf("%s: unexpected error %v", tc.current, err)
+		}
+		var resp struct {
+			OK   bool           `json:"ok"`
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(out), &resp); err != nil {
+			t.Fatalf("%s: bad JSON %q: %v", tc.current, out, err)
+		}
+		reason, _ := resp.Data["reason"].(string)
+		if !resp.OK || resp.Data["update_available"] != tc.available || reason != tc.reason || resp.Data["latest_version"] != "v0.5.0" {
+			t.Fatalf("%s: unexpected response %s", tc.current, out)
+		}
+	}
+}
 
 func TestReleaseStatusMessage(t *testing.T) {
 	reset := time.Date(2026, 12, 13, 18, 42, 0, 0, time.Local)

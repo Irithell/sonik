@@ -1812,9 +1812,11 @@ func TestRunUpdate_ManagedBuildRefusesBeforeNetwork(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
 	t.Setenv("SONIK_DNS", "127.0.0.1:1")
 
-	err := runUpdate(false)
-	if serrors.ExtractCode(err) != serrors.CodeUpdateManaged {
-		t.Fatalf("expected %s before any request, got %v", serrors.CodeUpdateManaged, err)
+	for _, check := range []bool{false, true} {
+		err := runUpdate(false, check)
+		if serrors.ExtractCode(err) != serrors.CodeUpdateManaged {
+			t.Fatalf("check=%v: expected %s before any request, got %v", check, serrors.CodeUpdateManaged, err)
+		}
 	}
 }
 

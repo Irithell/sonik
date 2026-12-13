@@ -212,7 +212,7 @@ COMMANDS:
     calibrate [flags] --positives <dir> --negatives <dir>  Optimize threshold across audio sets
     worker   [flags]                         Run persistent JSON-lines worker on stdin/stdout
     doctor   [flags]                         Verify ffmpeg, fpcalc, and store directory access
-    update                                   Download and install the latest sonik release
+    update [--check]                         Download and install the latest sonik release (--check only reports it)
     completions <bash|zsh|fish>              Print the shell completion script
     version                                  Print version information as JSON
     help                                     Print this help message
@@ -333,13 +333,15 @@ func runUpdateCLI(cfg *config.Config, args []string) error {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.BoolVar(&cfg.Pretty, "pretty", cfg.Pretty, "pretty-print JSON output")
+	var check bool
+	fs.BoolVar(&check, "check", false, "only report whether a newer release exists, without downloading")
 	if err := parseFlags(fs, args); err != nil {
 		return serrors.Wrap(serrors.CodeInvalidRequest, "invalid update flags", err)
 	}
 	if fs.NArg() > 0 {
 		return serrors.New(serrors.CodeInvalidRequest, fmt.Sprintf("unexpected update argument: %s", fs.Arg(0)))
 	}
-	return runUpdate(cfg.Pretty)
+	return runUpdate(cfg.Pretty, check)
 }
 
 func runVersion(cfg *config.Config, args []string) error {
@@ -470,19 +472,35 @@ func inspectDoctor(cfg *config.Config) (map[string]any, error) {
 	return data, nil
 }
 
-func runUpdate(pretty bool) error {
+// latestReleaseURL is a variable so tests can point it at a local server.
+var latestReleaseURL = fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoSlug)
+
+func runUpdate(pretty, check bool) error {
 	if err := managedUpdateError(updateMode, packageManager, runtime.GOOS); err != nil {
 		return err
 	}
-	removeStaleExecutable(runtime.GOOS)
 	resolver := buildUpdateResolver()
 	baseClient := newUpdateHTTPClient(resolver)
-	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoSlug)
-	rel, client, err := fetchLatestReleaseWithCABackup(baseClient, resolver, apiURL)
+	rel, client, err := fetchLatestReleaseWithCABackup(baseClient, resolver, latestReleaseURL)
 	if err != nil {
 		return err
 	}
 
+	if check {
+		reason := skipUpdateReason(version, rel.TagName)
+		data := map[string]any{
+			"version":          version,
+			"latest_version":   rel.TagName,
+			"update_available": reason == "",
+		}
+		if reason != "" {
+			data["reason"] = reason
+		}
+		writeJSON(os.Stdout, cliResponse{OK: true, Data: data}, pretty)
+		return nil
+	}
+
+	removeStaleExecutable(runtime.GOOS)
 	if reason := skipUpdateReason(version, rel.TagName); reason != "" {
 		writeJSON(os.Stdout, cliResponse{
 			OK: true,
