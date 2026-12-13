@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +77,25 @@ func TestReleaseStatusMessage(t *testing.T) {
 		srv.Close()
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("status %d %v: expected %q, got %v", tc.status, tc.headers, tc.want, err)
+		}
+	}
+}
+
+func TestHoistLeadingFlags(t *testing.T) {
+	cases := []struct{ in, want []string }{
+		{[]string{"list"}, []string{"list"}},
+		{[]string{"--pretty", "list"}, []string{"list", "--pretty"}},
+		{[]string{"--store", "a.json", "--pretty", "analyze", "--top-k", "3", "x.ogg"}, []string{"analyze", "--store", "a.json", "--pretty", "--top-k", "3", "x.ogg"}},
+		{[]string{"--store=a.json", "list", "--pretty"}, []string{"list", "--store=a.json", "--pretty"}},
+		{[]string{"--pretty"}, []string{"--pretty"}},
+		{[]string{"--bogus", "list"}, []string{"--bogus", "list"}},
+		{[]string{"-h"}, []string{"-h"}},
+		{[]string{"--version"}, []string{"--version"}},
+		{[]string{"-", "x"}, []string{"-", "x"}},
+	}
+	for _, tc := range cases {
+		if got := hoistLeadingFlags(tc.in); !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("%v: expected %v, got %v", tc.in, tc.want, got)
 		}
 	}
 }

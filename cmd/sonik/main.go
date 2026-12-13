@@ -125,8 +125,9 @@ func main() {
 		return
 	}
 
-	subcommand := os.Args[1]
-	args := os.Args[2:]
+	all := hoistLeadingFlags(os.Args[1:])
+	subcommand := all[0]
+	args := all[1:]
 	cfg := config.Default()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
@@ -217,7 +218,7 @@ COMMANDS:
     version                                  Print version information as JSON
     help                                     Print this help message
 
-    Run sonik <COMMAND> -h to list the flags of a command.
+    Run sonik <COMMAND> -h to list the flags of a command. Common flags can also go before the command.
 
 COMMON FLAGS:
     --store <[alias=]path>  Signature store path (repeatable for analyze/list; default: sonik-signatures.json)
@@ -307,6 +308,29 @@ func bindCommonFlags(fs *flag.FlagSet, cfg *config.Config) {
 	fs.StringVar(&cfg.IDPattern, "id-pattern", cfg.IDPattern, "custom signature ID template for register")
 	fs.Float64Var(&cfg.DupThreshold, "dup-threshold", cfg.DupThreshold, "duplicate similarity warning threshold on register (0 disables)")
 	fs.BoolVar(&cfg.Pretty, "pretty", cfg.Pretty, "pretty-print JSON output (ignored in worker mode)")
+}
+
+// hoistLeadingFlags moves common flags given before the subcommand to after it,
+// so "sonik --pretty list" runs as "sonik list --pretty".
+func hoistLeadingFlags(args []string) []string {
+	if len(args) == 0 || len(args[0]) < 2 || args[0][0] != '-' {
+		return args
+	}
+	switch args[0] {
+	case "-h", "--help", "-v", "--version", "--update":
+		return args
+	}
+	cfg := config.Default()
+	fs := flag.NewFlagSet("global", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	bindCommonFlags(fs, &cfg)
+	if fs.Parse(args) != nil || fs.NArg() == 0 {
+		return args
+	}
+	rest := fs.Args()
+	leading := args[:len(args)-len(rest)]
+	out := append([]string{rest[0]}, leading...)
+	return append(out, rest[1:]...)
 }
 
 // errHelpShown ends a command after -h printed its flags; main exits with status 0.
