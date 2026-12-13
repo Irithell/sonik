@@ -173,6 +173,7 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o bin/sonik-windows-amd64.exe 
 ```text
 sonik register [flags] --label <name> [--pitch-shifts -2,0,2] [--id-pattern <pattern>] <file | ->
 sonik analyze  [flags] <file | ->
+sonik analyze  [flags] [--recursive] <file | dir>...
 sonik list     [flags]
 sonik remove   [flags] (--id <id> | --label <name>)
 sonik export   [flags] --out <path> [--out-format auto|json|jsonl|sqlite] [--overwrite]
@@ -389,6 +390,25 @@ cat ./input.ogg | ./bin/sonik analyze --store ./signatures.json -
 ```
 
 In this example `distinct_label_margin` is 0.2951 because the best signature of a different label (`door-knock`, 0.6506) scores 0.2951 below the top match (0.9457). Other variants of `alert-sample` do not reduce the margin.
+
+### Analyze in Batch
+
+With more than one target, or a directory, `analyze` loads the store once, analyzes the files with `--concurrency` workers, and writes JSON Lines: one line per file, in input order. Directories are scanned for recognized audio extensions; `--recursive` includes subdirectories. Flags go before the targets.
+
+```bash
+./bin/sonik analyze --store ./signatures.json --recursive ./inbox ./extra.ogg
+```
+
+```text
+{"ok":true,"file":"inbox/a.ogg","data":{...}}
+{"ok":false,"file":"inbox/broken.mp3","error":{"code":"ERR_EXTRACTION_FAILED","message":"..."}}
+```
+
+`data` is the same object a single-file `analyze` returns. A failed file gets an `error` line and the batch continues; the exit code is 1 if any file failed. `-` (stdin) cannot be mixed with other targets, and a single file keeps the single-object output.
+
+```bash
+./bin/sonik analyze --store ./signatures.json ./inbox | jq -r 'select(.ok and .data.top_match.similarity >= 0.85) | .file'
+```
 
 ### List and Remove Signatures
 
