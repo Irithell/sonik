@@ -746,7 +746,8 @@ func releaseStatusMessage(resp *http.Response) string {
 	if !limited || resp.Header.Get("X-RateLimit-Remaining") != "0" || err != nil {
 		return fmt.Sprintf("release API returned status %d", resp.StatusCode)
 	}
-	return fmt.Sprintf("GitHub API rate limit exceeded; try again after %s (local time)", time.Unix(reset, 0).Local().Format("15:04"))
+	// The zone is printed because builds without zone data (linux build on Termux) fall back to UTC.
+	return fmt.Sprintf("GitHub API rate limit exceeded; try again after %s", time.Unix(reset, 0).Local().Format("15:04 MST"))
 }
 
 // Download caps: the body is held in memory before the SHA-256 check, so an oversized

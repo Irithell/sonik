@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- When the unauthenticated GitHub API limit is spent, `sonik update` says so and names the local time it resets, instead of `release API returned status 403`.
+- When the unauthenticated GitHub API limit is spent, `sonik update` says so and names the time it resets, with its time zone, instead of `release API returned status 403`.
 
 ## [0.3.3] - 2026-12-07
 

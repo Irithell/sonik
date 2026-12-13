@@ -60,7 +60,7 @@ func TestReleaseStatusMessage(t *testing.T) {
 		headers map[string]string
 		want    string
 	}{
-		{403, map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": fmt.Sprint(reset.Unix())}, "rate limit exceeded; try again after 18:42"},
+		{403, map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": fmt.Sprint(reset.Unix())}, "rate limit exceeded; try again after 18:42 " + reset.Format("MST")},
 		{429, map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": fmt.Sprint(reset.Unix())}, "try again after 18:42"},
 		{403, map[string]string{"X-RateLimit-Remaining": "12"}, "release API returned status 403"},
 		{403, nil, "release API returned status 403"},
