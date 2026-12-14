@@ -68,10 +68,25 @@ Typical uses:
 
 ## Quick Start
 
-Install from a package manager ([Package Managers](#package-managers)), which also installs `ffmpeg` and `fpcalc`, or with the installer script ([Quick Install](#quick-install)):
+Install with a package manager (it also installs `ffmpeg` and `fpcalc`):
 
 ```bash
+# macOS / Linux (Homebrew)
 brew install irithell/sonik/sonik
+
+# Windows (Scoop)
+scoop bucket add sonik https://github.com/Irithell/scoop-sonik
+scoop install sonik/sonik
+
+# Android / Termux (TUR)
+pkg install tur-repo
+pkg install sonik
+```
+
+Or with the installer script on Linux, macOS, or Termux (needs `ffmpeg` and `fpcalc`, see [Prerequisites](#prerequisites)):
+
+```bash
+curl -fsSL https://github.com/Irithell/sonik/releases/latest/download/install.sh | bash
 ```
 
 Then register a reference and analyze a file:
