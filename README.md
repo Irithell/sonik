@@ -68,37 +68,17 @@ Typical uses:
 
 ## Quick Start
 
-Install with a package manager (it also installs `ffmpeg` and `fpcalc`):
-
-```bash
-# macOS / Linux (Homebrew)
-brew install irithell/sonik/sonik
-
-# Windows (Scoop)
-scoop bucket add sonik https://github.com/Irithell/scoop-sonik
-scoop install sonik/sonik
-
-# Android / Termux (TUR)
-pkg install tur-repo
-pkg install sonik
-```
-
-Or with the installer script on Linux, macOS, or Termux (needs `ffmpeg` and `fpcalc`, see [Prerequisites](#prerequisites)):
+Linux, macOS, and Android / Termux:
 
 ```bash
 curl -fsSL https://github.com/Irithell/sonik/releases/latest/download/install.sh | bash
-```
-
-Then register a reference and analyze a file:
-
-```bash
 sonik register --label alert-sample ./reference.ogg
 sonik analyze ./input.ogg
 ```
 
-To compile it yourself, see [Build](#build).
+The installer detects your OS and architecture, verifies the SHA-256 checksum, and installs `sonik` into `$PREFIX/bin`, `/usr/local/bin`, or `~/.local/bin`. It needs `ffmpeg` and `fpcalc` in `PATH` ([Prerequisites](#prerequisites)). Windows, Homebrew, Termux packages, and manual builds are under [Install](#install).
 
-`register` stores the reference in `sonik-signatures.json` in the current directory (the default `--store`). `analyze` prints JSON; read `data.top_match.similarity` and see [Reading the Results](#reading-the-results) to interpret it.
+`register` stores the reference in `sonik-signatures.json` in the current directory (the default `--store`). `analyze` prints JSON; read `data.top_match.similarity` and [Reading the Results](#reading-the-results) explains it.
 
 ---
 
@@ -116,7 +96,7 @@ These packages install `ffmpeg` and `fpcalc` as dependencies.
 
 ### Prerequisites
 
-For the installer script or a manual build:
+For the installer script in [Quick Start](#quick-start) or a manual build:
 
 - Go `1.23+` (manual build only)
 - `ffmpeg` in `PATH` or configured via `--ffmpeg` / `SONIK_FFMPEG_PATH`
@@ -141,16 +121,6 @@ Verify both are reachable:
 ffmpeg -version
 fpcalc -version
 ```
-
-### Quick Install
-
-Linux, macOS, and Android / Termux (on Termux, the TUR package in [Package Managers](#package-managers) is the recommended way):
-
-```bash
-curl -fsSL https://github.com/Irithell/sonik/releases/latest/download/install.sh | bash
-```
-
-The installer detects your OS and architecture, verifies the SHA-256 checksum, renames the binary to `sonik`, and installs it into `$PREFIX/bin`, `/usr/local/bin`, or `~/.local/bin`.
 
 ### Verify a Download
 
