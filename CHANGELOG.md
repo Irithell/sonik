@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
 ### Added
 
 - `sonik analyze` accepts several files and directories (`--recursive` for subdirectories). It loads the store once, analyzes with `--concurrency` workers, and writes JSON Lines, one line per file with its `file` path. A failed file gets an error line without stopping the batch, and the exit code is 1 if any file failed. A single file and `-` (stdin) keep the current output.
@@ -154,7 +156,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configurable runtime limits (`--concurrency`, `--max-seconds`, `--max-bytes`, `--timeout-ms`, `--min-overlap`, `--silence-floor`, `--top-k`) and binary paths.
 - Standardized error catalog (`ERR_*`) and documentation (`README.md`, `ARCHITECTURE.md`, `ERROR_CODES.md`, `BENCHMARKS.md`).
 
-[Unreleased]: https://github.com/Irithell/sonik/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/Irithell/sonik/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Irithell/sonik/compare/v0.3.3...v0.4.0
 [0.3.3]: https://github.com/Irithell/sonik/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/Irithell/sonik/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/Irithell/sonik/compare/v0.3.0...v0.3.1
